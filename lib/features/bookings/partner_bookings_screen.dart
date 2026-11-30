@@ -1,10 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:velix_core/velix_core.dart';
+
 import '../../core/routing/routes.dart';
 import '../../providers/partner_app_providers.dart';
+import '../../shared/countdown.dart';
 
+/// The partner's bookings, by what needs doing (backend booking-states.ts):
+///   - Requests: waiting for the partner's answer, with the time left; accept or decline.
+///   - Awaiting payment: accepted; the customer has a short hold to pay.
+///   - Upcoming: paid and confirmed; hand the car over at pickup.
+///   - On trip / Past.
+/// Each booking is a compact claim ticket (DESIGN.md). Opens on Requests when any are waiting.
 class PartnerBookingsScreen extends ConsumerStatefulWidget {
   const PartnerBookingsScreen({super.key});
 
@@ -12,373 +23,543 @@ class PartnerBookingsScreen extends ConsumerStatefulWidget {
   ConsumerState<PartnerBookingsScreen> createState() => _PartnerBookingsScreenState();
 }
 
+enum _Tab { requests, awaitingPayment, upcoming, onTrip, past }
+
+extension on _Tab {
+  String get label => switch (this) {
+        _Tab.requests => 'Requests',
+        _Tab.awaitingPayment => 'Awaiting payment',
+        _Tab.upcoming => 'Upcoming',
+        _Tab.onTrip => 'On trip',
+        _Tab.past => 'Past',
+      };
+
+  bool includes(BookingStatus s) => switch (this) {
+        _Tab.requests => s == BookingStatus.awaitingPartner,
+        _Tab.awaitingPayment => s == BookingStatus.awaitingPayment,
+        _Tab.upcoming => s == BookingStatus.confirmed,
+        _Tab.onTrip => s == BookingStatus.active,
+        _Tab.past => s.isClosed,
+      };
+
+  String get empty => switch (this) {
+        _Tab.requests => "No requests waiting. When a customer asks for one of your cars, it appears here and you'll have a limited time to answer.",
+        _Tab.awaitingPayment => 'Nothing waiting for payment.',
+        _Tab.upcoming => 'No confirmed bookings coming up.',
+        _Tab.onTrip => 'No cars out on a trip.',
+        _Tab.past => 'No past bookings yet.',
+      };
+}
+
 class _PartnerBookingsScreenState extends ConsumerState<PartnerBookingsScreen> {
-  String _selectedTab = 'All';
+  _Tab? _tab; // null until the first load decides (Requests if any are waiting)
+  final Set<String> _busy = {};
+
+  void _refresh() => ref.invalidate(partnerBookingsProvider);
+
+  Future<void> _accept(BookingModel b) async {
+    setState(() => _busy.add(b.id));
+    try {
+      await ref.read(bookingRepoProvider).confirmBooking(b.id);
+      if (mounted) VelixToast.showSuccess(context, "Accepted. The customer has been asked to pay; it's confirmed once they do.");
+    } catch (e) {
+      if (mounted) VelixToast.showError(context, ApiClient.parseErrorMessage(e));
+    } finally {
+      _refresh();
+      if (mounted) setState(() => _busy.remove(b.id));
+    }
+  }
+
+  Future<void> _decline(BookingModel b) async {
+    final reason = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => _DeclineSheet(carName: b.carName),
+    );
+    if (reason == null || !mounted) return;
+    setState(() => _busy.add(b.id));
+    try {
+      await ref.read(bookingRepoProvider).rejectBooking(b.id, reason: reason);
+      if (mounted) VelixToast.showSuccess(context, 'Declined. The customer has been told.');
+    } catch (e) {
+      if (mounted) VelixToast.showError(context, ApiClient.parseErrorMessage(e));
+    } finally {
+      _refresh();
+      if (mounted) setState(() => _busy.remove(b.id));
+    }
+  }
+
+  Future<void> _cancel(BookingModel b) async {
+    final paid = b.status == BookingStatus.confirmed;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cancel this booking?'),
+        content: Text(paid
+            ? 'The customer has paid and will get a full refund. Cancelling confirmed bookings affects your standing with Velix.'
+            : "The customer hasn't paid yet, so nothing is charged. The car becomes free again."),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep booking')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: Theme.of(ctx).colorScheme.error),
+            child: const Text('Cancel booking'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy.add(b.id));
+    try {
+      await ref.read(bookingRepoProvider).cancelBooking(b.id, reason: 'Cancelled by the partner');
+      if (mounted) VelixToast.showSuccess(context, 'Booking cancelled. The customer has been told.');
+    } catch (e) {
+      if (mounted) VelixToast.showError(context, ApiClient.parseErrorMessage(e));
+    } finally {
+      _refresh();
+      if (mounted) setState(() => _busy.remove(b.id));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final scaffoldBg = isDark ? VelixPalette.nightStone : VelixPalette.stone;
-    final cardBg = isDark ? VelixPalette.nightPaper : VelixPalette.paper;
-    final textColor = isDark ? VelixPalette.paper : VelixPalette.ink;
-    final subtextColor = isDark ? VelixPalette.nightMuted : VelixPalette.muted;
-    final borderColor = isDark ? VelixPalette.nightLine : VelixPalette.line;
-
+    final scheme = Theme.of(context).colorScheme;
     final bookingsAsync = ref.watch(partnerBookingsProvider);
+    final all = bookingsAsync.valueOrNull ?? const <BookingModel>[];
+    final requests = all.where((b) => b.status == BookingStatus.awaitingPartner).length;
+    final tab = _tab ?? (bookingsAsync.hasValue && requests == 0 ? _Tab.upcoming : _Tab.requests);
+    final shown = all.where((b) => tab.includes(b.status)).toList()
+      ..sort((a, b) => tab == _Tab.past ? b.startDate.compareTo(a.startDate) : a.startDate.compareTo(b.startDate));
 
     return Scaffold(
-      backgroundColor: scaffoldBg,
+      backgroundColor: scheme.surface,
       appBar: AppBar(
-        backgroundColor: cardBg,
-        elevation: 0,
+        backgroundColor: scheme.surface,
         leading: const VelixBackButton(fallbackRoute: AppRoutes.partnerHome),
-        title: Text(
-          'Rental Requests & Bookings',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor),
-        ),
-        actions: [
-          IconButton(
-            icon: Icon(isDark ? Icons.light_mode_outlined : Icons.brightness_2_outlined, color: textColor),
-            onPressed: () {
-              ref.read(appThemeModeProvider.notifier).state = isDark ? ThemeMode.light : ThemeMode.dark;
-            },
+        title: const Text('Bookings'),
+      ),
+      body: Column(
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: VelixSpacing.gutter, vertical: 12),
+            child: Row(
+              children: [
+                for (final t in _Tab.values) ...[
+                  _TabChip(
+                    label: t == _Tab.requests && requests > 0 ? '${t.label} ($requests)' : t.label,
+                    selected: t == tab,
+                    attention: t == _Tab.requests && requests > 0,
+                    onTap: () => setState(() => _tab = t),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ],
+            ),
+          ),
+          Expanded(
+            child: bookingsAsync.isLoading && !bookingsAsync.hasValue
+                ? const Center(child: CircularProgressIndicator())
+                : RefreshIndicator(
+                    onRefresh: () async => _refresh(),
+                    child: shown.isEmpty
+                        ? ListView(children: [
+                            Padding(
+                              padding: const EdgeInsets.all(32),
+                              child: Text(
+                                bookingsAsync.hasError ? ApiClient.parseErrorMessage(bookingsAsync.error!) : tab.empty,
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: scheme.onSurfaceVariant),
+                              ),
+                            ),
+                          ])
+                        : ListView.separated(
+                            padding: const EdgeInsets.only(top: 4, bottom: 24),
+                            itemCount: shown.length,
+                            separatorBuilder: (_, __) => const SizedBox(height: 14),
+                            itemBuilder: (_, i) => _BookingTicket(
+                              booking: shown[i],
+                              busy: _busy.contains(shown[i].id),
+                              onAccept: _accept,
+                              onDecline: _decline,
+                              onCancel: _cancel,
+                              onDeadlinePassed: _refresh,
+                            ),
+                          ),
+                  ),
           ),
         ],
-        centerTitle: true,
-      ),
-      body: SafeArea(
-        child: bookingsAsync.when(
-          loading: () => const Center(child: CircularProgressIndicator(color: VelixPalette.copper)),
-          error: (err, _) => _buildBookingsBody([], isDark, cardBg, textColor, subtextColor, borderColor),
-          data: (allBookings) => _buildBookingsBody(allBookings, isDark, cardBg, textColor, subtextColor, borderColor),
-        ),
       ),
       bottomNavigationBar: AppBottomNavBar(
         currentIndex: 2,
         isPartner: true,
         onTap: (index) {
-          switch (index) {
-            case 0:
-              context.go(AppRoutes.partnerHome);
-              break;
-            case 1:
-              context.go(AppRoutes.myVehicles);
-              break;
-            case 2:
-              context.go(AppRoutes.partnerBookings);
-              break;
-            case 3:
-              context.go(AppRoutes.earnings);
-              break;
-            case 4:
-              context.go(AppRoutes.partnerProfile);
-              break;
-          }
+          const routes = [
+            AppRoutes.partnerHome,
+            AppRoutes.myVehicles,
+            AppRoutes.partnerBookings,
+            AppRoutes.earnings,
+            AppRoutes.partnerProfile,
+          ];
+          if (index != 2) context.go(routes[index]);
         },
       ),
     );
   }
+}
 
-  Widget _buildBookingsBody(List<BookingModel> allBookings, bool isDark, Color cardBg, Color textColor, Color subtextColor, Color borderColor) {
-    var bookings = allBookings;
-    if (_selectedTab == 'Pending') {
-      bookings = bookings.where((b) => b.status == BookingStatus.pending).toList();
-    } else if (_selectedTab == 'Active') {
-      bookings = bookings.where((b) => b.status == BookingStatus.confirmed || b.status == BookingStatus.active).toList();
-    } else if (_selectedTab == 'Done') {
-      bookings = bookings.where((b) => b.status == BookingStatus.completed).toList();
-    } else if (_selectedTab == 'Cancelled') {
-      bookings = bookings.where((b) => b.status == BookingStatus.cancelled).toList();
-    }
+/// DESIGN.md chip: 32px, 8px radius, line-strong outline; selected is copper-soft with a check.
+class _TabChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final bool attention;
+  final VoidCallback onTap;
+  const _TabChip({required this.label, required this.selected, required this.attention, required this.onTap});
 
-    return Column(
-      children: [
-        // Status Tabs Row
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _buildTabChip('All (${allBookings.length})', 'All', isDark, cardBg, textColor, borderColor),
-                const SizedBox(width: 8),
-                _buildTabChip('Pending', 'Pending', isDark, cardBg, textColor, borderColor),
-                const SizedBox(width: 8),
-                _buildTabChip('Active', 'Active', isDark, cardBg, textColor, borderColor),
-                const SizedBox(width: 8),
-                _buildTabChip('Done', 'Done', isDark, cardBg, textColor, borderColor),
-                const SizedBox(width: 8),
-                _buildTabChip('Cancelled', 'Cancelled', isDark, cardBg, textColor, borderColor),
-              ],
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(VelixRadius.chip),
+      onTap: onTap,
+      child: Container(
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: selected ? scheme.secondaryContainer : null,
+          borderRadius: BorderRadius.circular(VelixRadius.chip),
+          border: Border.all(color: selected ? scheme.secondaryContainer : scheme.outline),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (selected) ...[Icon(Icons.check, size: 16, color: scheme.onSecondaryContainer), const SizedBox(width: 6)],
+            if (!selected && attention) ...[
+              Container(width: 8, height: 8, decoration: BoxDecoration(color: scheme.secondary, shape: BoxShape.circle)),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              label,
+              style: Theme.of(context).textTheme.labelLarge!.copyWith(
+                    color: selected ? scheme.onSecondaryContainer : scheme.onSurface,
+                  ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One booking as a compact claim ticket, with what the partner can do at this point.
+class _BookingTicket extends StatelessWidget {
+  final BookingModel booking;
+  final bool busy;
+  final void Function(BookingModel) onAccept;
+  final void Function(BookingModel) onDecline;
+  final void Function(BookingModel) onCancel;
+  final VoidCallback onDeadlinePassed;
+
+  const _BookingTicket({
+    required this.booking,
+    required this.busy,
+    required this.onAccept,
+    required this.onDecline,
+    required this.onCancel,
+    required this.onDeadlinePassed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final b = booking;
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final when = DateFormat('EEE d MMM, HH:mm');
+    final days = '${b.days} day${b.days == 1 ? '' : 's'}';
+
+    return ClaimTicket(
+      children: [
+        TicketSection(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: Text(b.carName.isEmpty ? 'Vehicle' : b.carName, style: text.titleLarge)),
+                  ClaimNumberTag(bookingReference(b.id)),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(b.status.label, style: text.bodySmall!.copyWith(color: scheme.onSurfaceVariant)),
+            ],
           ),
         ),
-        const SizedBox(height: 4),
-        // Bookings Request List
-        Expanded(
-          child: bookings.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32.0),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 72,
-                          height: 72,
-                          decoration: BoxDecoration(
-                            color: isDark ? VelixPalette.nightStone3 : VelixPalette.stone,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(Icons.calendar_month_outlined, size: 36, color: subtextColor),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'No Bookings Yet',
-                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'When customers reserve your vehicles, rental requests and handover steps will appear here in real time.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 13, color: subtextColor),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                  itemCount: bookings.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 16),
-                  itemBuilder: (context, index) {
-                    return _buildBookingCard(bookings[index], isDark, cardBg, textColor, subtextColor, borderColor);
-                  },
-                ),
+        const TicketPerforation(),
+        TicketSection(
+          padding: const EdgeInsets.fromLTRB(VelixSpacing.ticketPad, 12, VelixSpacing.ticketPad, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TicketFacts([
+                ('Pickup', when.format(b.startDate)),
+                ('Return', when.format(b.endDate)),
+              ]),
+              const SizedBox(height: 10),
+              PriceLine('Customer pays ($days)', formatNaira(b.totalPrice), muted: true),
+              // The partner's share is the rental subtotal (finance.service.ts providerPayout).
+              PriceLine('You receive', formatNaira(b.subtotal), total: true),
+            ],
+          ),
+        ),
+        _Actions(
+          booking: b,
+          busy: busy,
+          onAccept: onAccept,
+          onDecline: onDecline,
+          onCancel: onCancel,
+          onDeadlinePassed: onDeadlinePassed,
         ),
       ],
     );
   }
+}
 
-  Widget _buildTabChip(String label, String value, bool isDark, Color cardBg, Color textColor, Color borderColor) {
-    final isSelected = _selectedTab == value;
-    return GestureDetector(
-      onTap: () => setState(() => _selectedTab = value),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: isSelected ? VelixPalette.copper : cardBg,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isSelected ? VelixPalette.copper : borderColor,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-            color: isSelected ? VelixPalette.paper : (isDark ? Colors.white70 : VelixPalette.muted),
-          ),
-        ),
-      ),
-    );
-  }
+class _Actions extends StatelessWidget {
+  final BookingModel booking;
+  final bool busy;
+  final void Function(BookingModel) onAccept;
+  final void Function(BookingModel) onDecline;
+  final void Function(BookingModel) onCancel;
+  final VoidCallback onDeadlinePassed;
 
-  Future<void> _respond(BookingModel item, {required bool accept}) async {
-    final repo = ref.read(bookingRepoProvider);
-    try {
-      if (accept) {
-        await repo.confirmBooking(item.id);
-      } else {
-        await repo.rejectBooking(item.id, reason: 'Declined by partner');
-      }
-      ref.invalidate(partnerBookingsProvider);
-      if (mounted) VelixToast.showSuccess(context, accept ? 'Booking accepted.' : 'Booking declined.');
-    } catch (e) {
-      if (mounted) VelixToast.showError(context, ApiClient.parseErrorMessage(e));
-    }
-  }
+  const _Actions({
+    required this.booking,
+    required this.busy,
+    required this.onAccept,
+    required this.onDecline,
+    required this.onCancel,
+    required this.onDeadlinePassed,
+  });
 
-  Widget _buildBookingCard(BookingModel item, bool isDark, Color cardBg, Color textColor, Color subtextColor, Color borderColor) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: borderColor),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+  @override
+  Widget build(BuildContext context) {
+    final b = booking;
+    final scheme = Theme.of(context).colorScheme;
+    final colors = VelixColors.of(context);
+    final text = Theme.of(context).textTheme;
+    const pad = EdgeInsets.fromLTRB(VelixSpacing.ticketPad, 0, VelixSpacing.ticketPad, 16);
+
+    Widget note(IconData icon, String message, {bool warn = false}) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: warn ? colors.warningContainer : scheme.surfaceContainer,
+            borderRadius: BorderRadius.circular(VelixRadius.strip),
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+          child: Row(
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Image.network(
-                  item.carImage.isNotEmpty
-                      ? item.carImage
-                      : CarImageCatalog.getImageForCar(item.carName),
-                  width: 64,
-                  height: 48,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(
-                    width: 64,
-                    height: 48,
-                    color: isDark ? VelixPalette.nightCopperSoft : VelixPalette.copperSoft,
-                    child: Center(
-                      child: Text(
-                        item.userName.isNotEmpty ? item.userName[0].toUpperCase() : 'U',
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: VelixPalette.copper),
-                      ),
-                    ),
+              Icon(icon, size: 16, color: warn ? colors.onWarningContainer : scheme.onSurfaceVariant),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  message,
+                  style: text.bodySmall!.copyWith(color: warn ? colors.onWarningContainer : scheme.onSurfaceVariant),
+                ),
+              ),
+            ],
+          ),
+        );
+
+    switch (b.status) {
+      case BookingStatus.awaitingPartner:
+        return Padding(
+          padding: pad,
+          child: Countdown(
+            until: b.partnerRespondBy,
+            onDone: onDeadlinePassed,
+            builder: (left) {
+              final over = left == Duration.zero;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  note(
+                    Icons.hourglass_top_rounded,
+                    over
+                        ? 'The time to answer ran out.'
+                        : left == null
+                            ? 'Answer as soon as you can.'
+                            : 'Answer within ${formatDuration(left)}, or the request expires.',
+                    warn: true,
                   ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: busy || over ? null : () => onDecline(b),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(48),
+                            foregroundColor: scheme.error,
+                            side: BorderSide(color: scheme.outline),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(VelixRadius.control)),
+                          ),
+                          child: const Text('Decline'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: busy || over ? null : () => onAccept(b),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(48),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(VelixRadius.control)),
+                          ),
+                          child: busy
+                              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Text('Accept'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+      case BookingStatus.awaitingPayment:
+        return Padding(
+          padding: pad,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Countdown(
+                until: b.paymentDueAt,
+                onDone: onDeadlinePassed,
+                builder: (left) => note(
+                  Icons.timer_outlined,
+                  left == null || left == Duration.zero
+                      ? 'Waiting for the customer to pay.'
+                      : 'Waiting for the customer to pay. The car is held for ${formatDuration(left)}; '
+                          'if they don\'t pay, it is released.',
+                ),
+              ),
+              _cancelLink(context, b),
+            ],
+          ),
+        );
+      case BookingStatus.confirmed:
+        return Padding(
+          padding: pad,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              note(Icons.check_circle_outline, 'Paid and confirmed. Check the customer\'s booking number at pickup.'),
+              const SizedBox(height: 12),
+              FilledButton(
+                // push, so Back returns to this list.
+                onPressed: () => context.push(AppRoutes.verifyPickup2, extra: b),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(VelixRadius.control)),
+                ),
+                child: const Text('Start pickup'),
+              ),
+              _cancelLink(context, b),
+            ],
+          ),
+        );
+      case BookingStatus.active:
+        return Padding(
+          padding: pad,
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => context.push(AppRoutes.partnerTripUpdates),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                  child: const Text('Trip updates'),
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.carName,
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: textColor),
-                    ),
-                    Text(
-                      'Renter: ${item.userName}',
-                      style: TextStyle(fontSize: 12, color: subtextColor),
-                    ),
-                    const SizedBox(height: 4),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: VelixPalette.goSoft,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: VelixPalette.goSoft),
-                      ),
-                      child: Text(
-                        'Status: ${item.status.name.toUpperCase()}',
-                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: VelixPalette.go),
-                      ),
-                    ),
-                  ],
+                child: FilledButton(
+                  onPressed: () => context.push(AppRoutes.verifyReturn2, extra: b),
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                  child: const Text('Start return'),
                 ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    '₦${item.totalPrice.toStringAsFixed(0)}',
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: VelixPalette.copper),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'ID: ${item.id}',
-                    style: TextStyle(fontSize: 10, color: subtextColor),
-                  ),
-                ],
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          // Details Box
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: isDark ? VelixPalette.nightStone3 : VelixPalette.stone,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Column(
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Pickup: ${item.pickupLocation}', style: TextStyle(fontSize: 11, color: subtextColor)),
-                    Text('Return: ${item.dropoffLocation}', style: TextStyle(fontSize: 11, color: subtextColor)),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          // Actions follow the booking lifecycle: accept/decline a request, hand the car over,
-          // then take it back.
-          if (item.status == BookingStatus.pending)
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: () => _respond(item, accept: true),
-                    icon: const Icon(Icons.check, size: 16, color: VelixPalette.paper),
-                    label: const Text('Accept', style: TextStyle(fontWeight: FontWeight.bold, color: VelixPalette.paper)),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: VelixPalette.go,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      elevation: 0,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _respond(item, accept: false),
-                    icon: const Icon(Icons.close, size: 16, color: VelixPalette.claim),
-                    label: const Text('Decline', style: TextStyle(fontWeight: FontWeight.bold, color: VelixPalette.claim)),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: VelixPalette.claim),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                  ),
-                ),
-              ],
-            )
-          else if (item.status == BookingStatus.confirmed)
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: () => context.go(AppRoutes.verifyPickup2, extra: item),
-                icon: const Icon(Icons.qr_code_scanner, size: 16, color: VelixPalette.paper),
-                label: const Text('Verify Pickup', style: TextStyle(fontWeight: FontWeight.bold, color: VelixPalette.paper)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: VelixPalette.copper,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-              ),
-            )
-          else if (item.status == BookingStatus.active)
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () => context.go(AppRoutes.verifyReturn2, extra: item),
-                icon: Icon(Icons.task_alt, size: 16, color: textColor),
-                label: Text('Verify Return', style: TextStyle(fontWeight: FontWeight.bold, color: textColor)),
-                style: OutlinedButton.styleFrom(
-                  side: BorderSide(color: borderColor),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
+        );
+      case BookingStatus.rejected:
+      case BookingStatus.expired:
+      case BookingStatus.cancelled:
+        final why = switch (b.status) {
+          BookingStatus.rejected => 'You declined this request.',
+          BookingStatus.expired => "It expired: it wasn't answered or paid for in time.",
+          _ => 'Cancelled${b.cancellationReason != null ? ': ${b.cancellationReason}' : '.'}',
+        };
+        return Padding(padding: pad, child: note(Icons.info_outline, why));
+      case BookingStatus.completed:
+        return const SizedBox(height: 4);
+    }
+  }
+
+  Widget _cancelLink(BuildContext context, BookingModel b) => Align(
+        alignment: Alignment.centerRight,
+        child: TextButton(
+          onPressed: busy ? null : () => onCancel(b),
+          style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+          child: const Text('Cancel booking'),
+        ),
+      );
+}
+
+class _DeclineSheet extends StatefulWidget {
+  final String carName;
+  const _DeclineSheet({required this.carName});
+
+  @override
+  State<_DeclineSheet> createState() => _DeclineSheetState();
+}
+
+class _DeclineSheetState extends State<_DeclineSheet> {
+  static const _reasons = [
+    "The car isn't available on those dates",
+    'The car needs maintenance',
+    "I can't do the pickup time",
+    'Other',
+  ];
+  String? _choice;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(VelixSpacing.gutter, 0, VelixSpacing.gutter, VelixSpacing.gutter),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Decline this request?', style: text.titleLarge),
+            const SizedBox(height: 4),
+            Text('The customer sees the reason and is not charged.', style: text.bodyMedium),
+            const SizedBox(height: 8),
+            RadioGroup<String>(
+              groupValue: _choice,
+              onChanged: (v) => setState(() => _choice = v),
+              child: Column(
+                children: [for (final r in _reasons) RadioListTile<String>(value: r, title: Text(r), contentPadding: EdgeInsets.zero)],
               ),
             ),
-          const SizedBox(height: 8),
-          Center(
-            child: TextButton.icon(
-              onPressed: () => context.go(AppRoutes.partnerTripUpdates),
-              icon: const Icon(Icons.navigation_outlined, size: 14, color: VelixPalette.copper),
-              label: const Text('View Active Trip Updates', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: VelixPalette.copper)),
+            const SizedBox(height: 8),
+            FilledButton(
+              onPressed: _choice == null ? null : () => Navigator.pop(context, _choice == 'Other' ? 'Declined by the partner' : _choice),
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+              child: const Text('Decline request'),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

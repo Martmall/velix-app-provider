@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:velix_core/velix_core.dart';
@@ -34,7 +35,10 @@ class PartnerHomeScreen extends ConsumerWidget {
     );
 
     final completedBookings = bookings.where((b) => b.status == BookingStatus.completed).toList();
-    final totalEarnings = completedBookings.fold<double>(0.0, (sum, item) => sum + (item.totalPrice * 0.85));
+    // The partner's share of a booking is its rental subtotal (finance.service.ts providerPayout).
+    final totalEarnings = completedBookings.fold<double>(0.0, (sum, item) => sum + item.subtotal);
+    final waitingRequests = bookings.where((b) => b.status == BookingStatus.awaitingPartner).toList()
+      ..sort((a, b) => (a.partnerRespondBy ?? a.startDate).compareTo(b.partnerRespondBy ?? b.startDate));
     final activeRentals = bookings.where((b) => b.status == BookingStatus.active).length;
 
     final partnerName = authState.user?.fullName.isNotEmpty == true ? authState.user!.fullName : 'Partner Host';
@@ -48,7 +52,7 @@ class PartnerHomeScreen extends ConsumerWidget {
         userEmail: authState.user?.email ?? 'partner@velix.com',
         avatarUrl: authState.user?.avatarUrl,
         isVerified: authState.user?.isVerified ?? true,
-        hasUnreadNotifications: bookings.any((b) => b.status == BookingStatus.pending),
+        hasUnreadNotifications: waitingRequests.isNotEmpty,
         onNotificationTap: () => context.go(AppRoutes.partnerTripUpdates),
         onProfileTap: () => context.go(AppRoutes.partnerProfile),
         onSupportTap: () => context.go(AppRoutes.supportDisputes),
@@ -69,6 +73,35 @@ class PartnerHomeScreen extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (waitingRequests.isNotEmpty) ...[
+              // Requests expire if not answered in time, so they come first.
+              InkWell(
+                borderRadius: BorderRadius.circular(VelixRadius.control),
+                onTap: () => context.go(AppRoutes.partnerBookings),
+                child: IgnorePointer(
+                  // The banner carries its own 16px gutter; undo this screen's 20px padding so
+                  // it lines up with the screen edges like everywhere else.
+                  child: Transform.translate(
+                    offset: const Offset(-20, 0),
+                    child: SizedBox(
+                      width: MediaQuery.sizeOf(context).width,
+                      child: VelixBanner(
+                        tone: BannerTone.warning,
+                        icon: Icons.notifications_active_outlined,
+                        title: waitingRequests.length == 1
+                            ? '1 booking request waiting'
+                            : '${waitingRequests.length} booking requests waiting',
+                        body: waitingRequests.first.partnerRespondBy == null
+                            ? 'Tap to accept or decline.'
+                            : 'Answer by ${DateFormat('HH:mm').format(waitingRequests.first.partnerRespondBy!)} or the request expires. Tap to answer.',
+                        trailing: const Icon(Icons.chevron_right),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
             // Dark Navy Total Earnings Card
             GestureDetector(
               onTap: () => context.go(AppRoutes.earnings),
@@ -222,15 +255,15 @@ class PartnerHomeScreen extends ConsumerWidget {
               ...bookings.take(5).map((booking) {
                 final statusColor = booking.status == BookingStatus.active
                     ? VelixPalette.go
-                    : (booking.status == BookingStatus.pending ? VelixPalette.brass : VelixPalette.muted);
+                    : (booking.status.isUnconfirmed ? VelixPalette.brass : VelixPalette.muted);
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 10.0),
                   child: _buildActivityItem(
                     context,
-                    booking.customerName,
+                    bookingReference(booking.id),
                     booking.carName,
-                    '₦${booking.totalPrice.toStringAsFixed(0)}',
-                    booking.status.name.toUpperCase(),
+                    formatNaira(booking.totalPrice),
+                    booking.status.label,
                     statusColor,
                     cardBg,
                     textColor,
