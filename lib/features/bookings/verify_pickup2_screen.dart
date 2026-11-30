@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:velix_core/velix_core.dart';
@@ -15,15 +16,25 @@ class VerifyPickup2Screen extends ConsumerStatefulWidget {
 }
 
 class _VerifyPickup2ScreenState extends ConsumerState<VerifyPickup2Screen> {
-  final List<TextEditingController> _pinControllers = List.generate(6, (_) => TextEditingController());
+  final TextEditingController _code = TextEditingController();
   bool _isLoading = false;
 
   @override
   void dispose() {
-    for (final c in _pinControllers) {
-      c.dispose();
-    }
+    _code.dispose();
     super.dispose();
+  }
+
+  Future<void> _pasteCode() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim() ?? '';
+    if (text.isEmpty) {
+      if (mounted) VelixToast.showInfo(context, 'Nothing to paste. Copy the booking number first.');
+      return;
+    }
+    _code.text = text.toUpperCase();
+    _code.selection = TextSelection.collapsed(offset: _code.text.length);
+    setState(() {});
   }
 
   /// Handover handshake: the customer reads out the booking reference shown in their app
@@ -34,11 +45,8 @@ class _VerifyPickup2ScreenState extends ConsumerState<VerifyPickup2Screen> {
       VelixToast.showInfo(context, 'There is no confirmed booking awaiting pickup.');
       return;
     }
-    final entered = _pinControllers.map((c) => c.text.trim()).join().toUpperCase();
-    final id = currentBooking.id.toUpperCase();
-    final expected = id.length > 6 ? id.substring(id.length - 6) : id;
-    if (entered != expected) {
-      VelixToast.showError(context, 'That reference doesn\'t match this booking. Ask the customer to check "Booking Reference" in their app.');
+    if (!referenceMatches(_code.text, currentBooking.id)) {
+      VelixToast.showError(context, "That booking number doesn't match this booking. Ask the customer to check the number on their booking (BK-...).");
       return;
     }
     setState(() => _isLoading = true);
@@ -70,7 +78,7 @@ class _VerifyPickup2ScreenState extends ConsumerState<VerifyPickup2Screen> {
 
     final customerName = booking?.userName.isNotEmpty == true ? booking!.userName : 'Customer';
     final vehicleName = booking?.carName.isNotEmpty == true ? booking!.carName : 'Selected Vehicle';
-    final refCode = booking?.id ?? '';
+    final refCode = booking == null ? '' : bookingReference(booking.id);
     final location = booking?.pickupLocation ?? '';
     final carImg = booking?.carImage.isNotEmpty == true ? booking!.carImage : CarImageCatalog.toyotaCamry;
 
@@ -219,51 +227,63 @@ class _VerifyPickup2ScreenState extends ConsumerState<VerifyPickup2Screen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Ask $customerName for the 6 characters after "BK-" under Booking Reference in their Velix app.',
+                    'Ask $customerName for the booking number on their booking in the Velix app (it starts with BK-). '
+                    'Type it or paste it; with or without "BK-" is fine.',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 12, color: subtextColor, height: 1.4),
                   ),
                   const SizedBox(height: 24),
 
-                  // 6 Digit PIN Boxes
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: List.generate(6, (index) {
-                      return SizedBox(
-                        width: 44,
-                        height: 52,
-                        child: TextFormField(
-                          controller: _pinControllers[index],
-                          textAlign: TextAlign.center,
-                          keyboardType: TextInputType.text,
-                          textCapitalization: TextCapitalization.characters,
-                          maxLength: 1,
-                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor),
-                          decoration: InputDecoration(
-                            counterText: '',
-                            filled: true,
-                            fillColor: innerBg,
-                            contentPadding: EdgeInsets.zero,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: VelixPalette.copper, width: 2)),
-                          ),
-                          onChanged: (val) {
-                            if (val.isNotEmpty && index < 5) {
-                              FocusScope.of(context).nextFocus();
-                            } else if (val.isEmpty && index > 0) {
-                              FocusScope.of(context).previousFocus();
-                            }
-                          },
-                        ),
-                      );
-                    }),
+                  // One field: accepts the whole number pasted or typed (BK-7LVXAT, 7lvxat, "bk 7lv xat").
+                  TextField(
+                    controller: _code,
+                    textAlign: TextAlign.center,
+                    keyboardType: TextInputType.visiblePassword,
+                    textCapitalization: TextCapitalization.characters,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9\- ]')),
+                      LengthLimitingTextInputFormatter(16),
+                      TextInputFormatter.withFunction(
+                        (_, next) => next.copyWith(text: next.text.toUpperCase()),
+                      ),
+                    ],
+                    onChanged: (_) => setState(() {}),
+                    onSubmitted: (_) => _verifyCode(booking),
+                    style: VelixTypography.number(
+                      TextStyle(fontSize: 22, color: textColor, letterSpacing: 3),
+                      weight: FontWeight.w700,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'BK-XXXXXX',
+                      hintStyle: TextStyle(color: subtextColor, letterSpacing: 3),
+                      filled: true,
+                      fillColor: innerBg,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
+                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
+                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: VelixPalette.copper, width: 2)),
+                      suffixIcon: IconButton(
+                        tooltip: 'Paste',
+                        icon: const Icon(Icons.content_paste_rounded),
+                        onPressed: _pasteCode,
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 24),
-                  PartnerOrangeButton(
-                    text: 'Confirm & Hand Over Vehicle',
-                    isLoading: _isLoading,
-                    onPressed: () => _verifyCode(booking),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: FilledButton(
+                      onPressed: _isLoading || _code.text.trim().isEmpty ? null : () => _verifyCode(booking),
+                      style: FilledButton.styleFrom(
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(VelixRadius.control)),
+                      ),
+                      child: _isLoading
+                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Text('Hand over the car', textAlign: TextAlign.center),
+                    ),
                   ),
                 ],
               ),
@@ -314,4 +334,14 @@ class _VerifyPickup2ScreenState extends ConsumerState<VerifyPickup2Screen> {
       ),
     );
   }
+}
+
+/// True when [entered] is this booking's number, however it was typed or pasted: "BK-7LVXAT",
+/// "7lvxat", "bk 7lv xat". The number is "BK-" plus the last 6 characters of the booking id.
+bool referenceMatches(String entered, String bookingId) {
+  var code = entered.toUpperCase().replaceAll(RegExp('[^A-Z0-9]'), '');
+  if (code.length == 8 && code.startsWith('BK')) code = code.substring(2);
+  final id = bookingId.toUpperCase();
+  final expected = id.length > 6 ? id.substring(id.length - 6) : id;
+  return code.isNotEmpty && code == expected;
 }
