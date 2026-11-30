@@ -121,7 +121,8 @@ class VerifyPickup1Screen extends ConsumerWidget {
               error: (_, __) => _buildEmptyState(context, cardBg, borderColor, textColor, subtextColor, isDark),
               data: (bookings) {
                 final pendingPickups = bookings
-                    .where((b) => b.status == BookingStatus.confirmed || b.status == BookingStatus.pending)
+                    // Only paid, confirmed bookings: a car is never handed over before payment.
+                    .where((b) => b.status == BookingStatus.confirmed)
                     .toList();
 
                 if (pendingPickups.isEmpty) {
