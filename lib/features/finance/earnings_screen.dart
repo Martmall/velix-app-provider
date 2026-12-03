@@ -1,431 +1,214 @@
+// Earnings: the partner's balance (their share of earned bookings, less payouts), the bank
+// account it's paid to, payout history (Velix's scheduled payouts and withdrawals they asked
+// for), and a withdrawal request for money they want before the next payout.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:velix_core/velix_core.dart';
-import '../../core/routing/routes.dart';
+
 import '../../providers/partner_app_providers.dart';
+import '../../shared/formats.dart';
 import '../profile/bank_account_sheet.dart';
 
-class EarningsScreen extends ConsumerStatefulWidget {
+class EarningsScreen extends ConsumerWidget {
   const EarningsScreen({super.key});
 
-  @override
-  ConsumerState<EarningsScreen> createState() => _EarningsScreenState();
-}
-
-class _EarningsScreenState extends ConsumerState<EarningsScreen> {
-
-  void _showWithdrawalModal() {
-    final auth = ref.read(partnerAuthProvider);
-    // Withdrawals are paid to the saved payout account; the API refuses without one.
-    if (auth.user?.accountNumber?.isNotEmpty != true) {
-      VelixToast.showInfo(context, 'Add your payout bank account first.');
-      BankAccountSheet.show(context);
+  Future<void> _withdraw(BuildContext context, WidgetRef ref, double balance) async {
+    final user = ref.read(partnerAuthProvider).user;
+    // Paid to the saved payout account; the API refuses without one.
+    if (user?.accountNumber?.isNotEmpty != true) {
+      VelixToast.showInfo(context, 'Add the bank account to pay you first.');
+      await BankAccountSheet.show(context);
       return;
     }
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardBg = isDark ? VelixPalette.nightPaper : VelixPalette.paper;
-    final textColor = isDark ? VelixPalette.paper : VelixPalette.ink;
-    final subtextColor = isDark ? VelixPalette.nightMuted : VelixPalette.muted;
-    final borderColor = isDark ? VelixPalette.nightLine : VelixPalette.line;
-    final inputBg = isDark ? VelixPalette.nightStone3 : VelixPalette.stone;
-
-    final amountController = TextEditingController();
-    bool isSubmitting = false;
-
-    final bankName = auth.user!.bankName ?? '';
-    final accountNumber = auth.user!.accountNumber!;
-
-    showModalBottomSheet(
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: cardBg,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            return SingleChildScrollView(
-              padding: EdgeInsets.only(
-                top: 24,
-                left: 20,
-                right: 20,
-                bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: isDark ? VelixPalette.nightLineStrong : VelixPalette.line,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Request Payout Withdrawal', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor)),
-                      IconButton(icon: Icon(Icons.close, color: subtextColor), onPressed: () => Navigator.pop(context)),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  // Bank Settlement Account Card
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: VelixPalette.ink,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.account_balance, color: VelixPalette.copper, size: 28),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                bankName,
-                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: VelixPalette.paper),
-                              ),
-                              Text(
-                                '$accountNumber • ${auth.user?.fullName ?? "Partner Host"}',
-                                style: TextStyle(fontSize: 11, color: VelixPalette.paper.withValues(alpha: 0.7)),
-                              ),
-                            ],
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            BankAccountSheet.show(context);
-                          },
-                          child: const Text('Edit Bank', style: TextStyle(color: VelixPalette.copper, fontSize: 11, fontWeight: FontWeight.bold)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text('Withdrawal Amount (₦)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: textColor)),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: amountController,
-                    keyboardType: TextInputType.number,
-                    style: TextStyle(color: textColor, fontSize: 14),
-                    decoration: InputDecoration(
-                      hintText: 'e.g. 50000',
-                      hintStyle: TextStyle(color: isDark ? Colors.white38 : VelixPalette.lineStrong),
-                      filled: true,
-                      fillColor: inputBg,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  // Quick Amount Chips
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [25000, 50000, 100000, 250000].map((amt) {
-                      return ActionChip(
-                        label: Text('₦${amt ~/ 1000}k', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: textColor)),
-                        backgroundColor: inputBg,
-                        side: BorderSide(color: borderColor),
-                        onPressed: () {
-                          setModalState(() {
-                            amountController.text = amt.toString();
-                          });
-                        },
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 24),
-                  PartnerOrangeButton(
-                    text: 'Submit Withdrawal Request',
-                    isLoading: isSubmitting,
-                    onPressed: () async {
-                      final parsedAmount = double.tryParse(amountController.text.replaceAll(',', '').trim());
-                      if (parsedAmount == null || parsedAmount <= 0) {
-                        VelixToast.showInfo(context, 'Enter the amount to withdraw.');
-                        return;
-                      }
-                      setModalState(() => isSubmitting = true);
-                      final ok = await ref.read(partnerAuthProvider.notifier).requestPayout(amount: parsedAmount);
-                      if (!ctx.mounted) return;
-                      Navigator.pop(ctx);
-                      if (!mounted) return;
-                      if (ok) {
-                        ref.invalidate(partnerWalletProvider);
-                        ref.invalidate(partnerBalanceProvider);
-                        VelixToast.showSuccess(
-                          this.context,
-                          'Withdrawal of ₦${parsedAmount.toStringAsFixed(0)} requested. It is paid out once an admin approves it.',
-                          title: 'Request Submitted',
-                        );
-                      } else {
-                        VelixToast.showError(this.context, ref.read(partnerAuthProvider).error ?? 'Withdrawal request failed.');
-                      }
-                    },
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+      showDragHandle: true,
+      builder: (_) => _WithdrawSheet(balance: balance, bank: '${user!.bankName ?? 'Bank'} ${maskedAccount(user.accountNumber)}'),
     );
   }
 
   @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final scaffoldBg = isDark ? VelixPalette.nightStone : VelixPalette.stone;
-    final cardBg = isDark ? VelixPalette.nightPaper : VelixPalette.paper;
-    final textColor = isDark ? VelixPalette.paper : VelixPalette.ink;
-    final subtextColor = isDark ? VelixPalette.nightMuted : VelixPalette.muted;
-    final borderColor = isDark ? VelixPalette.nightLine : VelixPalette.line;
-
-    final walletAsync = ref.watch(partnerWalletProvider);
-
-    final transactions = walletAsync.valueOrNull ?? <WalletTransactionModel>[];
-
-    // Withdrawable balance from the server: the partner's share of each paid booking is
-    // credited to their wallet; pending withdrawals are already deducted.
-    final totalEarnings = ref.watch(partnerBalanceProvider).valueOrNull?.balance ?? 0.0;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final user = ref.watch(partnerAuthProvider).user;
+    final balanceAsync = ref.watch(partnerBalanceProvider);
+    final historyAsync = ref.watch(partnerWalletProvider);
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final balance = balanceAsync.valueOrNull?.balance ?? 0;
+    final hasBank = (user?.accountNumber ?? '').isNotEmpty;
 
     return Scaffold(
-      backgroundColor: scaffoldBg,
-      appBar: AppBar(
-        backgroundColor: cardBg,
-        elevation: 0,
-        leading: const VelixBackButton(fallbackRoute: AppRoutes.partnerHome),
-        title: Text(
-          'My Earnings & Wallet',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor),
-        ),
-        actions: [
-          IconButton(
-            icon: Icon(
-              isDark ? Icons.light_mode_outlined : Icons.brightness_2_outlined,
-              color: textColor,
-            ),
-            onPressed: () {
-              ref.read(appThemeModeProvider.notifier).state = isDark ? ThemeMode.light : ThemeMode.dark;
-            },
-          ),
-        ],
-        centerTitle: true,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Total Earnings Card
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: VelixPalette.ink,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: VelixPalette.ink.withValues(alpha: 0.3),
-                    blurRadius: 16,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      body: SafeArea(
+        bottom: false,
+        child: RefreshIndicator(
+          onRefresh: () async {
+            ref.invalidate(partnerBalanceProvider);
+            ref.invalidate(partnerWalletProvider);
+          },
+          child: ListView(
+            padding: const EdgeInsets.only(bottom: 32),
+            children: [
+              const VelixPageTitle('Earnings', padding: EdgeInsets.fromLTRB(16, 16, 16, 12)),
+              VelixGroup(
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Total Available Earnings', style: TextStyle(fontSize: 12, color: Colors.white70)),
-                      ElevatedButton(
-                        onPressed: _showWithdrawalModal,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: VelixPalette.copper,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          elevation: 0,
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.arrow_upward, size: 13, color: VelixPalette.paper),
-                            SizedBox(width: 4),
-                            Text(
-                              'Request Withdrawal',
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: VelixPalette.paper),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '₦${totalEarnings.toStringAsFixed(0)}',
-                    style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: VelixPalette.paper),
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: VelixPalette.paper.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
+                  Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(Icons.shield_outlined, size: 12, color: VelixPalette.nightGo),
-                        SizedBox(width: 4),
+                        Text('Your balance', style: text.labelMedium!.copyWith(color: scheme.onSurfaceVariant)),
+                        const SizedBox(height: 6),
+                        balanceAsync.isLoading && balanceAsync.valueOrNull == null
+                            ? const VelixSkeleton(height: 34, width: 160)
+                            : VelixNum(formatNaira(balance), style: text.headlineMedium, weight: FontWeight.w700),
+                        const SizedBox(height: 8),
                         Text(
-                          'Verified Host Account • Daily Settlements',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: VelixPalette.nightGo),
+                          'Your share of each booking is added once the rental is earned. Velix pays your balance out in scheduled payouts.',
+                          style: text.bodySmall!.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 16),
+                        VelixButton.outlined(
+                          'Withdraw now',
+                          onPressed: balance > 0 ? () => _withdraw(context, ref, balance) : null,
                         ),
                       ],
                     ),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 20),
-            // Wallet Transactions History
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('WALLET & PAYOUT TRANSACTIONS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: textColor, letterSpacing: 0.5)),
-                GestureDetector(
-                  onTap: _showWithdrawalModal,
-                  child: const Text('+ Request Payout', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: VelixPalette.copper)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (transactions.isEmpty)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: cardBg,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: borderColor),
-                ),
-                child: Column(
+              VelixSection(
+                title: 'Paid to',
+                padChild: false,
+                child: VelixGroup(
                   children: [
-                    Icon(Icons.account_balance_wallet_outlined, size: 36, color: subtextColor),
-                    const SizedBox(height: 8),
-                    Text(
-                      'No transactions yet',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: textColor),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'When customers book and complete trips with your vehicles, payout earnings will appear here.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12, color: subtextColor),
-                    ),
+                    hasBank
+                        ? VelixRow(
+                            icon: Icons.account_balance_outlined,
+                            title: '${user!.bankName ?? 'Bank'} ${maskedAccount(user.accountNumber)}',
+                            subtitle: user.accountName,
+                            trailing: VelixButton.quiet('Change', onPressed: () => BankAccountSheet.show(context)),
+                          )
+                        : VelixRow(
+                            icon: Icons.account_balance_outlined,
+                            title: 'Add your bank account',
+                            subtitle: "Payouts can't be sent until you do",
+                            onTap: () => BankAccountSheet.show(context),
+                          ),
                   ],
                 ),
-              )
-            else
-              Container(
-                decoration: BoxDecoration(
-                  color: cardBg,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: borderColor),
-                ),
-                child: Column(
-                  children: transactions.map((tx) {
-                    final isPending = tx.status.toLowerCase().contains('pending');
-                    return ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: isPending
-                            ? VelixPalette.amberSoft
-                            : (tx.isCredit ? VelixPalette.goSoft : VelixPalette.claimSoft),
-                        child: Icon(
-                          isPending
-                              ? Icons.hourglass_top_rounded
-                              : (tx.isCredit ? Icons.arrow_downward : Icons.arrow_upward),
-                          color: isPending
-                              ? VelixPalette.onAmberSoft
-                              : (tx.isCredit ? VelixPalette.go : VelixPalette.claim),
-                          size: 18,
-                        ),
-                      ),
-                      title: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              tx.title,
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: textColor),
-                            ),
-                          ),
-                          if (isPending)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: VelixPalette.onAmberSoft.withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: VelixPalette.onAmberSoft.withValues(alpha: 0.3)),
+              ),
+              VelixSection(
+                title: 'Payouts',
+                padChild: false,
+                child: historyAsync.when(
+                  loading: () => const VelixListSkeleton(rows: 2),
+                  error: (e, _) => VelixStatePanel.error(message: ApiClient.parseErrorMessage(e), onRetry: () => ref.invalidate(partnerWalletProvider)),
+                  data: (items) => items.isEmpty
+                      ? const VelixStatePanel(
+                          icon: Icons.payments_outlined,
+                          title: 'No payouts yet',
+                          message: 'Each payout to your bank shows here, with its status.',
+                        )
+                      : VelixGroup(
+                          children: [
+                            for (final t in items)
+                              VelixRow(
+                                icon: t.title == 'Scheduled payout' ? Icons.event_repeat_rounded : Icons.call_received_rounded,
+                                title: t.title,
+                                subtitle: '${shortDate(t.timestamp)} · ${t.status}',
+                                trailing: VelixNum(
+                                  formatNaira(t.amount),
+                                  style: text.titleSmall!.copyWith(
+                                    color: t.status == 'Rejected' || t.status == 'Back on your balance' ? scheme.onSurfaceVariant : scheme.onSurface,
+                                    decoration: t.status == 'Rejected' ? TextDecoration.lineThrough : null,
+                                  ),
+                                  weight: FontWeight.w700,
+                                ),
                               ),
-                              child: const Text(
-                                'Pending Approval',
-                                style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: VelixPalette.onAmberSoft),
-                              ),
-                            ),
-                        ],
-                      ),
-                      subtitle: Text('Ref: ${tx.reference}', style: TextStyle(fontSize: 10, color: subtextColor)),
-                      trailing: Text(
-                        '${tx.isCredit ? '+' : '-'}₦${tx.amount.toStringAsFixed(0)}',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                          color: isPending
-                              ? VelixPalette.onAmberSoft
-                              : (tx.isCredit ? VelixPalette.go : VelixPalette.claim),
+                          ],
                         ),
-                      ),
-                    );
-                  }).toList(),
                 ),
               ),
-            const SizedBox(height: 30),
-          ],
+            ],
+          ),
         ),
       ),
-      bottomNavigationBar: AppBottomNavBar(
-        currentIndex: 3,
-        isPartner: true,
-        onTap: (index) {
-          switch (index) {
-            case 0:
-              context.go(AppRoutes.partnerHome);
-              break;
-            case 1:
-              context.go(AppRoutes.myVehicles);
-              break;
-            case 2:
-              context.go(AppRoutes.partnerBookings);
-              break;
-            case 3:
-              context.go(AppRoutes.earnings);
-              break;
-            case 4:
-              context.go(AppRoutes.partnerProfile);
-              break;
-          }
-        },
+    );
+  }
+}
+
+class _WithdrawSheet extends ConsumerStatefulWidget {
+  const _WithdrawSheet({required this.balance, required this.bank});
+
+  final double balance;
+  final String bank;
+
+  @override
+  ConsumerState<_WithdrawSheet> createState() => _WithdrawSheetState();
+}
+
+class _WithdrawSheetState extends ConsumerState<_WithdrawSheet> {
+  final _amount = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final amount = double.tryParse(_amount.text.replaceAll(',', '').trim());
+    if (amount == null || amount <= 0) {
+      VelixToast.showInfo(context, 'Enter how much to withdraw.');
+      return;
+    }
+    if (amount > widget.balance) {
+      VelixToast.showInfo(context, "That's more than your balance of ${formatNaira(widget.balance)}.");
+      return;
+    }
+    setState(() => _busy = true);
+    final ok = await ref.read(partnerAuthProvider.notifier).requestPayout(amount: amount);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (ok) {
+      ref.invalidate(partnerWalletProvider);
+      ref.invalidate(partnerBalanceProvider);
+      Navigator.pop(context);
+      VelixToast.showSuccess(context, 'Withdrawal of ${formatNaira(amount)} requested. Velix pays it once it is approved.');
+    } else {
+      VelixToast.showError(context, ref.read(partnerAuthProvider).error ?? "The request didn't go through.");
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(context).bottom + MediaQuery.paddingOf(context).bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Withdraw', style: text.titleLarge),
+          const SizedBox(height: 4),
+          Text('To ${widget.bank}. Velix approves withdrawals before paying them.', style: text.bodySmall!.copyWith(color: scheme.onSurfaceVariant)),
+          const SizedBox(height: 16),
+          VelixField(
+            label: 'Amount (₦)',
+            controller: _amount,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            helper: 'Up to ${formatNaira(widget.balance)}',
+          ),
+          const SizedBox(height: 8),
+          VelixButton.quiet('Withdraw everything', onPressed: () => _amount.text = widget.balance.truncate().toString()),
+          const SizedBox(height: 8),
+          VelixButton('Request withdrawal', busy: _busy, onPressed: _submit),
+        ],
       ),
     );
   }

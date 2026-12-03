@@ -17,7 +17,8 @@ class PartnerOtpVerificationScreen extends ConsumerStatefulWidget {
 }
 
 class _PartnerOtpVerificationScreenState extends ConsumerState<PartnerOtpVerificationScreen> {
-  String _otp = '';
+  final _code = TextEditingController();
+  String get _otp => _code.text;
   bool _isLoading = false;
   int _countdown = 59;
   Timer? _timer;
@@ -47,6 +48,7 @@ class _PartnerOtpVerificationScreenState extends ConsumerState<PartnerOtpVerific
   @override
   void dispose() {
     _timer?.cancel();
+    _code.dispose();
     super.dispose();
   }
 
@@ -86,142 +88,35 @@ class _PartnerOtpVerificationScreenState extends ConsumerState<PartnerOtpVerific
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? VelixPalette.nightStone : VelixPalette.paper;
-    final textColor = isDark ? VelixPalette.paper : VelixPalette.ink;
-    final subtextColor = isDark ? VelixPalette.nightMuted : VelixPalette.muted;
-
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      backgroundColor: bgColor,
-      appBar: AppBar(
-        backgroundColor: bgColor,
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(Icons.arrow_back_ios, color: textColor, size: 18),
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              context.go(AppRoutes.createAccount);
-            }
-          },
-        ),
-        title: Text(
-          'Partner Verification',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor),
-        ),
-        centerTitle: true,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 20.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            const SizedBox(height: 20),
-            // Soft Peach / Dark Orange Circular Badge with Shield & Key
-            Container(
-              width: 110,
-              height: 110,
-              decoration: BoxDecoration(
-                color: isDark ? VelixPalette.nightCopperSoft : VelixPalette.copperSoft,
-                shape: BoxShape.circle,
-              ),
-              child: Center(
-                child: Container(
-                  width: 80,
-                  height: 80,
-                  decoration: BoxDecoration(
-                    color: isDark ? VelixPalette.nightAmberSoft : VelixPalette.amberSoft,
-                    shape: BoxShape.circle,
+      appBar: VelixTopBar(onBack: () => context.canPop() ? context.pop() : context.go(AppRoutes.createAccount)),
+      bottomNavigationBar: VelixDock(child: VelixButton('Confirm', busy: _isLoading, onPressed: _verifyCode)),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        children: [
+          VelixPageTitle(
+            'Check your email',
+            subtitle: _email.isEmpty ? 'Enter the 6-digit code we sent you.' : 'Enter the 6-digit code we sent to $_email.',
+            padding: const EdgeInsets.only(bottom: 24),
+          ),
+          VelixCodeField(controller: _code, onCompleted: (_) => _verifyCode()),
+          const SizedBox(height: 16),
+          Center(
+            child: _canResend
+                ? VelixButton.quiet('Send a new code', onPressed: _resendCode)
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('Send a new code in ', style: text.bodyMedium!.copyWith(color: scheme.onSurfaceVariant)),
+                      VelixNum('0:${_countdown.toString().padLeft(2, '0')}', style: text.bodyMedium!.copyWith(color: scheme.onSurfaceVariant)),
+                    ],
                   ),
-                  child: const Icon(Icons.shield_outlined, color: VelixPalette.copper, size: 40),
-                ),
-              ),
-            ),
-            const SizedBox(height: 28),
-            Text(
-              'Verify Partner Number',
-              style: TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.bold,
-                color: textColor,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12.0),
-              child: Text.rich(
-                TextSpan(
-                  text: 'We sent a 6-digit verification code to ',
-                  style: TextStyle(fontSize: 14, color: subtextColor, height: 1.4),
-                  children: [
-                    TextSpan(
-                      text: _email.isNotEmpty ? _email : 'your email',
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: VelixPalette.copper),
-                    ),
-                    const TextSpan(text: '. Enter it below to access your host portal.'),
-                  ],
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ),
-            const SizedBox(height: 32),
-            // Clean 6-digit PIN Input with crisp numbers
-            OtpPinInput(
-              length: 6,
-              fillColor: isDark ? VelixPalette.nightPaper : VelixPalette.stone,
-              textColor: textColor,
-              borderColor: isDark ? VelixPalette.nightLine : VelixPalette.lineStrong,
-              activeBorderColor: VelixPalette.copper,
-              onCompleted: (val) {
-                setState(() => _otp = val);
-              },
-            ),
-            const SizedBox(height: 24),
-            // Resend Countdown Row
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  "Didn't receive it? ",
-                  style: TextStyle(fontSize: 13, color: subtextColor),
-                ),
-                GestureDetector(
-                  onTap: _canResend ? _resendCode : null,
-                  child: Text(
-                    'Resend Code ',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                      color: _canResend ? VelixPalette.copper : subtextColor.withValues(alpha: 0.5),
-                    ),
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: isDark ? VelixPalette.nightStone3 : VelixPalette.stone,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    '00:${_countdown.toString().padLeft(2, '0')}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: _canResend ? VelixPalette.go : subtextColor,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 40),
-            PartnerOrangeButton(
-              text: 'Verify & Continue Setup',
-              isLoading: _isLoading,
-              onPressed: _verifyCode,
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 8),
+          Text("Can't find it? Check your spam folder.", textAlign: TextAlign.center, style: text.bodySmall!.copyWith(color: scheme.onSurfaceVariant)),
+        ],
       ),
     );
   }

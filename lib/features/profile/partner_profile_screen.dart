@@ -1,9 +1,14 @@
+// Account: the partner's business and its verification, personal details, the bank account
+// payouts go to, settings (night mode, fingerprint sign-in), help and disputes, signing out.
+// Only controls that do something are here.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:velix_core/velix_core.dart';
+
 import '../../core/routing/routes.dart';
 import '../../providers/partner_app_providers.dart';
+import '../../shared/formats.dart';
 import 'bank_account_sheet.dart';
 import 'edit_personal_details_sheet.dart';
 
@@ -15,596 +20,192 @@ class PartnerProfileScreen extends ConsumerStatefulWidget {
 }
 
 class _PartnerProfileScreenState extends ConsumerState<PartnerProfileScreen> {
-  String _selectedLanguage = 'English (EN)';
-  bool _isBiometricEnabled = false;
-  String? _biometricEmail;
+  bool _fingerprint = false;
 
   @override
   void initState() {
     super.initState();
-    _loadBiometrics();
+    BiometricAuthService.isBiometricEnabled().then((on) {
+      if (mounted) setState(() => _fingerprint = on);
+    }).catchError((_) {});
   }
 
-  Future<void> _loadBiometrics() async {
-    final enabled = await BiometricAuthService.isBiometricEnabled();
-    final email = await BiometricAuthService.getEnrolledUserEmail();
-    if (mounted) {
-      setState(() {
-        _isBiometricEnabled = enabled;
-        _biometricEmail = email;
-      });
-    }
-  }
-
-  Future<void> _handleToggleBiometrics(bool enable) async {
-    final auth = ref.read(partnerAuthProvider);
-    final user = auth.user;
-    final email = user?.email ?? 'partner@velix.com';
-    final fullName = user?.fullName ?? 'Fleet Host Partner';
-
+  Future<void> _toggleFingerprint(UserModel user, bool enable) async {
     if (enable) {
-      final success = await BiometricAuthService.authenticate(
+      final ok = await BiometricAuthService.authenticate(
         context: context,
-        title: 'Register Partner Biometrics',
-        localizedReason: 'Scan fingerprint to lock your partner account ($email) to this device',
-        actionName: 'Register Biometrics',
+        title: 'Turn on fingerprint sign-in',
+        localizedReason: 'Scan your fingerprint to sign in to Velix Partner on this phone',
+        actionName: 'Turn on',
       );
-      if (success && mounted) {
-        await BiometricAuthService.registerBiometrics(
-          email: email,
-          fullName: fullName,
-          role: 'partner',
-        );
-        setState(() {
-          _isBiometricEnabled = true;
-          _biometricEmail = email;
-        });
-        if (mounted) {
-          VelixToast.showSuccess(
-            context,
-            'Partner biometrics registered & locked to $email!',
-            title: 'Biometrics Active',
-          );
-        }
-      }
+      if (!ok || !mounted) return;
+      await BiometricAuthService.registerBiometrics(email: user.email, fullName: user.fullName, role: 'partner');
+      if (!mounted) return;
+      setState(() => _fingerprint = true);
+      VelixToast.showSuccess(context, 'Fingerprint sign-in is on for this phone.');
     } else {
       await BiometricAuthService.disableBiometrics();
-      setState(() {
-        _isBiometricEnabled = false;
-        _biometricEmail = null;
-      });
-      if (mounted) {
-        VelixToast.showSuccess(context, 'Partner biometric login disabled.');
-      }
+      if (!mounted) return;
+      setState(() => _fingerprint = false);
+      VelixToast.showSuccess(context, 'Fingerprint sign-in is off.');
     }
   }
 
-  void _showLanguageModal() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final sheetBg = isDark ? VelixPalette.nightPaper : VelixPalette.paper;
-    final textColor = isDark ? VelixPalette.paper : VelixPalette.ink;
-    final subtextColor = isDark ? VelixPalette.nightMuted : VelixPalette.muted;
-
-    final languages = [
-      {'name': 'English (EN)', 'native': 'English'},
-      {'name': 'Yorùbá (YOR)', 'native': 'Èdè Yorùbá'},
-      {'name': 'Hausa (HAU)', 'native': 'Harshen Hausa'},
-      {'name': 'Igbo (IGB)', 'native': 'Asụsụ Igbo'},
-      {'name': 'French (FR)', 'native': 'Français'},
-    ];
-
-    showModalBottomSheet(
+  Future<void> _signOut() async {
+    final yes = await showDialog<bool>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: sheetBg,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Container(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(ctx).size.height * 0.70,
-          ),
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: isDark ? VelixPalette.nightLineStrong : VelixPalette.line,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Select Language',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor),
-                ),
-                const SizedBox(height: 12),
-                ...languages.map((lang) {
-                  final isSelected = _selectedLanguage == lang['name'];
-                  return ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-                    title: Text(
-                      lang['name']!,
-                      style: TextStyle(
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                        color: isSelected ? VelixPalette.copper : textColor,
-                      ),
-                    ),
-                    subtitle: Text(
-                      lang['native']!,
-                      style: TextStyle(fontSize: 12, color: subtextColor),
-                    ),
-                    trailing: isSelected
-                        ? const Icon(Icons.check_circle, color: VelixPalette.copper)
-                        : null,
-                    onTap: () {
-                      setState(() => _selectedLanguage = lang['name']!);
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Language switched to ${lang['name']}')),
-                      );
-                    },
-                  );
-                }),
-                const SizedBox(height: 8),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final scaffoldBg = isDark ? VelixPalette.nightStone : VelixPalette.stone;
-    final cardBg = isDark ? VelixPalette.nightPaper : VelixPalette.paper;
-    final textColor = isDark ? VelixPalette.paper : VelixPalette.ink;
-    final borderColor = isDark ? VelixPalette.nightLine : VelixPalette.line;
-    final subtextColor = isDark ? VelixPalette.nightMuted : VelixPalette.muted;
-
-    final authState = ref.watch(partnerAuthProvider);
-    final user = authState.user;
-    final fleetAsync = ref.watch(partnerFleetProvider);
-    final bookingsAsync = ref.watch(partnerBookingsProvider);
-
-    final vehicleCount = fleetAsync.when(
-      data: (cars) => cars.length,
-      loading: () => 0,
-      error: (_, __) => 0,
-    );
-
-    final rentalCount = bookingsAsync.when(
-      data: (b) => b.where((x) => x.status == BookingStatus.completed || x.status == BookingStatus.active).length,
-      loading: () => 0,
-      error: (_, __) => 0,
-    );
-
-    final displayName = user?.fullName.isNotEmpty == true ? user!.fullName : 'Partner Host';
-    final displayEmail = user?.email.isNotEmpty == true ? user!.email : 'partner@velix.ng';
-    final initials = displayName.split(' ').where((p) => p.isNotEmpty).map((p) => p[0]).take(2).join().toUpperCase();
-
-    return Scaffold(
-      backgroundColor: scaffoldBg,
-      appBar: AppBar(
-        backgroundColor: cardBg,
-        elevation: 0,
-        leading: const VelixBackButton(fallbackRoute: AppRoutes.partnerHome),
-        title: Text(
-          'My Profile',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor),
-        ),
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sign out?'),
+        content: const Text("You won't get booking requests on this phone until you sign in again."),
         actions: [
-          IconButton(
-            icon: Icon(isDark ? Icons.light_mode_outlined : Icons.brightness_2_outlined, color: textColor),
-            onPressed: () {
-              ref.read(appThemeModeProvider.notifier).state = isDark ? ThemeMode.light : ThemeMode.dark;
-            },
-          ),
-          Stack(
-            children: [
-              IconButton(
-                icon: Icon(Icons.notifications_none, color: textColor),
-                onPressed: () => context.go(AppRoutes.partnerTripUpdates),
-              ),
-              Positioned(
-                right: 12,
-                top: 12,
-                child: Container(
-                  width: 8,
-                  height: 8,
-                  decoration: const BoxDecoration(
-                    color: VelixPalette.copper,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-            ],
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: Theme.of(ctx).colorScheme.error),
+            child: const Text('Sign out'),
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20.0),
-        child: Column(
-          children: [
-            // Terracotta/Orange Hero Profile Card
-            GestureDetector(
-              onTap: () => EditPersonalDetailsSheet.show(context),
-              child: Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: VelixPalette.copper,
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: VelixPalette.copper.withValues(alpha: 0.3),
-                      blurRadius: 16,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        // Avatar with Camera Overlay
-                        Stack(
-                          children: [
-                            CircleAvatar(
-                              radius: 36,
-                              backgroundColor: VelixPalette.copperSoft,
-                              backgroundImage: user?.avatarUrl != null && user!.avatarUrl!.isNotEmpty
-                                  ? NetworkImage(user.avatarUrl!)
-                                  : null,
-                              child: user?.avatarUrl == null || user!.avatarUrl!.isEmpty
-                                  ? Text(
-                                      initials.isNotEmpty ? initials : 'ME',
-                                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: VelixPalette.copper),
-                                    )
-                                  : null,
-                            ),
-                            Positioned(
-                              right: 0,
-                              bottom: 0,
-                              child: Container(
-                                padding: const EdgeInsets.all(4),
-                                decoration: const BoxDecoration(
-                                  color: VelixPalette.paper,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(Icons.edit, size: 14, color: VelixPalette.copper),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                displayName,
-                                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: VelixPalette.paper),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                displayEmail,
-                                style: const TextStyle(fontSize: 13, color: Colors.white70),
-                              ),
-                              const SizedBox(height: 6),
-                              Row(
-                                children: [
-                                  Icon(
-                                    user?.isVerified == true ? Icons.check_circle : Icons.hourglass_top,
-                                    size: 14,
-                                    color: VelixPalette.paper,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    user?.isVerified == true ? 'Verified Partner' : 'Verification Pending',
-                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: VelixPalette.paper),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Icon(Icons.arrow_forward_ios, size: 14, color: Colors.white70),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    const Divider(color: Colors.white30),
-                    const SizedBox(height: 12),
-                    // 3 Stat Columns Row (Real dynamic numbers)
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        _StatItem(number: '$vehicleCount', label: 'Vehicles'),
-                        _StatItem(number: '$rentalCount', label: 'Rentals'),
-                        _StatItem(number: vehicleCount > 0 ? '5.0' : '0.0', label: 'Rating'),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-            // Setting Card 1: Business Info
-            _buildSettingCard(
-              context: context,
-              icon: Icons.business_outlined,
-              iconBg: isDark ? VelixPalette.nightClaimSoft : VelixPalette.claimSoft,
-              iconColor: VelixPalette.claim,
-              title: 'Business Information',
-              subtitle: user?.businessName ?? 'Submit CAC Registration',
-              badgeText: user?.cacStatus == 'approved' ? 'Approved' : (user?.cacDocumentUrl != null ? 'Under Review' : null),
-              badgeColor: user?.cacStatus == 'approved' ? VelixPalette.go : VelixPalette.brass,
-              onTap: () => context.go(AppRoutes.partnerSetUp),
-            ),
-            const SizedBox(height: 12),
-            // Setting Card 2: Bank Account
-            _buildSettingCard(
-              context: context,
-              icon: Icons.account_balance_outlined,
-              iconBg: isDark ? VelixPalette.nightGoSoft : VelixPalette.goSoft,
-              iconColor: VelixPalette.go,
-              title: 'Bank Account',
-              subtitle: user?.bankName != null ? '${user!.bankName!} (${user.accountNumber ?? ""})' : 'Add Bank Account for Payouts',
-              badgeText: user?.isBankVerified == true ? 'Verified' : null,
-              badgeColor: VelixPalette.go,
-              onTap: () => BankAccountSheet.show(context),
-            ),
-            const SizedBox(height: 12),
-            // Setting Card 3: Notifications
-            _buildSettingCard(
-              context: context,
-              icon: Icons.notifications_none_outlined,
-              iconBg: isDark ? VelixPalette.nightPaper : VelixPalette.stone2,
-              iconColor: isDark ? VelixPalette.nightInk : VelixPalette.ink,
-              title: 'Notifications & Alerts',
-              subtitle: 'Manage trip updates and notifications',
-              onTap: () => context.go(AppRoutes.partnerTripUpdates),
-            ),
-            const SizedBox(height: 12),
-            // Setting Card 4: Language
-            _buildSettingCard(
-              context: context,
-              icon: Icons.language,
-              iconBg: isDark ? VelixPalette.nightStone3 : VelixPalette.stone2,
-              iconColor: isDark ? VelixPalette.nightInk : VelixPalette.ink,
-              title: 'Language',
-              subtitle: _selectedLanguage,
-              onTap: _showLanguageModal,
-            ),
-            const SizedBox(height: 12),
-            // Setting Card 5: Biometrics & Fingerprint Toggle
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: cardBg,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: borderColor),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: isDark ? VelixPalette.nightCopperSoft : VelixPalette.copperSoft,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(Icons.fingerprint_rounded, color: VelixPalette.copper, size: 22),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Biometric & Fingerprint Login', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: textColor)),
-                        Text(
-                          _isBiometricEnabled
-                              ? 'Locked to: ${_biometricEmail ?? (user?.email ?? "Active")}'
-                              : 'Toggle ON to enable fingerprint quick login',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: _isBiometricEnabled ? VelixPalette.go : subtextColor,
-                            fontWeight: _isBiometricEnabled ? FontWeight.bold : FontWeight.normal,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Switch(
-                    value: _isBiometricEnabled,
-                    activeTrackColor: VelixPalette.copper,
-                    activeThumbColor: VelixPalette.paper,
-                    onChanged: _handleToggleBiometrics,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            // Setting Card 6: Help & Support
-            _buildSettingCard(
-              context: context,
-              icon: Icons.support_agent_outlined,
-              iconBg: isDark ? VelixPalette.nightAmberSoft : VelixPalette.amberSoft,
-              iconColor: VelixPalette.brass,
-              title: 'Help & Support',
-              subtitle: 'Contact Velix Support Team',
-              onTap: () => context.go(AppRoutes.supportDisputes),
-            ),
-            const SizedBox(height: 24),
-            // Log Out Button
-            OutlinedButton(
-              onPressed: () async {
-                await ref.read(partnerAuthProvider.notifier).signOut();
-                if (context.mounted) {
-                  VelixToast.showSuccess(
-                    context,
-                    'Logged out safely. See you soon!',
-                    title: 'Logged Out',
-                  );
-                  context.go(AppRoutes.partnerSignIn);
-                }
-              },
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(50),
-                side: BorderSide(color: isDark ? VelixPalette.nightClaimSoft : VelixPalette.claimSoft),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                backgroundColor: cardBg,
-              ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.logout, color: VelixPalette.claim, size: 18),
-                  SizedBox(width: 8),
-                  Text(
-                    'Log Out',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: VelixPalette.claim),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 30),
-          ],
-        ),
-      ),
-      bottomNavigationBar: AppBottomNavBar(
-        currentIndex: 4,
-        isPartner: true,
-        onTap: (index) {
-          switch (index) {
-            case 0:
-              context.go(AppRoutes.partnerHome);
-              break;
-            case 1:
-              context.go(AppRoutes.myVehicles);
-              break;
-            case 2:
-              context.go(AppRoutes.partnerBookings);
-              break;
-            case 3:
-              context.go(AppRoutes.earnings);
-              break;
-            case 4:
-              context.go(AppRoutes.partnerProfile);
-              break;
-          }
-        },
-      ),
     );
+    if (yes != true || !mounted) return;
+    await ref.read(partnerAuthProvider.notifier).signOut();
+    if (mounted) context.go(AppRoutes.partnerSignIn);
   }
-
-  Widget _buildSettingCard({
-    required BuildContext context,
-    required IconData icon,
-    required Color iconBg,
-    required Color iconColor,
-    required String title,
-    required String subtitle,
-    String? badgeText,
-    Color? badgeColor,
-    required VoidCallback onTap,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardBg = isDark ? VelixPalette.nightPaper : VelixPalette.paper;
-    final textColor = isDark ? VelixPalette.paper : VelixPalette.ink;
-    final subtextColor = isDark ? VelixPalette.nightMuted : VelixPalette.muted;
-    final borderColor = isDark ? VelixPalette.nightLine : VelixPalette.line;
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(
-          color: cardBg,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: borderColor),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: iconBg,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(icon, color: iconColor, size: 22),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: textColor),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: TextStyle(fontSize: 12, color: subtextColor),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-            if (badgeText != null) ...[
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: (badgeColor ?? VelixPalette.go).withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  badgeText,
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: badgeColor ?? VelixPalette.go),
-                ),
-              ),
-              const SizedBox(width: 8),
-            ],
-            Icon(Icons.arrow_forward_ios, size: 14, color: subtextColor),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _StatItem extends StatelessWidget {
-  final String number;
-  final String label;
-
-  const _StatItem({required this.number, required this.label});
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(
-          number,
-          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: VelixPalette.paper),
+    final user = ref.watch(partnerAuthProvider).user;
+    if (user == null) {
+      return Scaffold(
+        appBar: const VelixTopBar(title: 'Account'),
+        body: Center(
+          child: VelixStatePanel(
+            icon: Icons.person_outline_rounded,
+            title: 'Signed out',
+            action: 'Sign in',
+            onAction: () => context.go(AppRoutes.partnerSignIn),
+          ),
         ),
-        const SizedBox(height: 2),
-        Text(
-          label,
-          style: const TextStyle(fontSize: 12, color: Colors.white70),
-        ),
-      ],
+      );
+    }
+    final verification = ref.watch(partnerVerificationProvider).valueOrNull;
+    final night = ref.watch(appThemeModeProvider) == ThemeMode.dark;
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final business = (user.businessName ?? '').trim();
+
+    return Scaffold(
+      appBar: const VelixTopBar(title: 'Account'),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
+        children: [
+          VelixGroup(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    VelixAvatar(name: user.fullName, imageUrl: user.avatarUrl, size: 56),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(business.isEmpty ? user.fullName : business, style: text.titleMedium!.copyWith(fontWeight: FontWeight.w800)),
+                          if (business.isNotEmpty) Text(user.fullName, style: text.bodySmall!.copyWith(color: scheme.onSurfaceVariant)),
+                          Text(user.email, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall!.copyWith(color: scheme.onSurfaceVariant)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // Business verification: what lets the partner's cars go live.
+          if (verification == null)
+            const SizedBox.shrink()
+          else if (verification.isApproved)
+            const VelixBanner(tone: BannerTone.success, icon: Icons.verified_outlined, title: 'Business verified', body: 'Your cars can go live once each listing is approved.')
+          else if (verification.isPending)
+            const VelixBanner(
+              tone: BannerTone.neutral,
+              icon: Icons.hourglass_top_rounded,
+              title: 'Business documents in review',
+              body: "We'll tell you when they're checked.",
+            )
+          else
+            VelixBanner(
+              tone: verification.isRejected ? BannerTone.alert : BannerTone.warning,
+              icon: verification.isRejected ? Icons.error_outline_rounded : Icons.business_outlined,
+              title: verification.isRejected ? "Your documents weren't accepted" : 'Verify your business',
+              body: verification.isRejected
+                  ? (verification.rejectionReason ?? 'Send them again.')
+                  : 'Send your CAC registration so your cars can go live.',
+              trailing: VelixButton.quiet(verification.isRejected ? 'Send again' : 'Start', onPressed: () => context.push(AppRoutes.partnerSetUp)),
+            ),
+
+          VelixSection(
+            title: 'Details',
+            padChild: false,
+            child: VelixGroup(
+              children: [
+                VelixRow(
+                  icon: Icons.person_outline_rounded,
+                  title: 'Personal details',
+                  subtitle: user.phone.isEmpty ? 'Name and phone' : '${user.fullName} · ${user.phone}',
+                  onTap: () => EditPersonalDetailsSheet.show(context),
+                ),
+                VelixRow(
+                  icon: Icons.account_balance_outlined,
+                  title: 'Bank account for payouts',
+                  subtitle: (user.accountNumber ?? '').isEmpty ? 'Not added yet' : '${user.bankName ?? 'Bank'} ${maskedAccount(user.accountNumber)}',
+                  onTap: () => BankAccountSheet.show(context),
+                ),
+              ],
+            ),
+          ),
+          VelixSection(
+            title: 'Settings',
+            padChild: false,
+            child: VelixGroup(
+              children: [
+                VelixRow(
+                  icon: Icons.dark_mode_outlined,
+                  title: 'Night mode',
+                  trailing: Switch(
+                    value: night,
+                    onChanged: (on) => ref.read(appThemeModeProvider.notifier).state = on ? ThemeMode.dark : ThemeMode.light,
+                  ),
+                ),
+                VelixRow(
+                  icon: Icons.fingerprint_rounded,
+                  title: 'Fingerprint sign-in',
+                  subtitle: 'On this phone only',
+                  trailing: Switch(value: _fingerprint, onChanged: (on) => _toggleFingerprint(user, on)),
+                ),
+              ],
+            ),
+          ),
+          VelixSection(
+            title: 'Help',
+            padChild: false,
+            child: VelixGroup(
+              children: [
+                VelixRow(
+                  icon: Icons.support_agent_rounded,
+                  title: 'Support and disputes',
+                  subtitle: 'Message Velix or claim for damage or late returns',
+                  onTap: () => context.push(AppRoutes.supportDisputes),
+                ),
+                VelixRow(icon: Icons.logout_rounded, title: 'Sign out', destructive: true, chevron: false, onTap: _signOut),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

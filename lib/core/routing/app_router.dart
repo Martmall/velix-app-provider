@@ -1,9 +1,6 @@
 import 'package:go_router/go_router.dart';
 import '../../features/launch/launch_screen.dart';
 import '../../features/vendor_onboarding/vendor_onboarding1_screen.dart';
-import '../../features/vendor_onboarding/vendor_onboarding2_screen.dart';
-import '../../features/vendor_onboarding/vendor_onboarding3_screen.dart';
-import '../../features/vendor_onboarding/vendor_onboarding4_screen.dart';
 import '../../features/auth/partner_sign_in_screen.dart';
 import '../../features/auth/create_account_screen.dart';
 import '../../features/auth/partner_otp_verification_screen.dart';
@@ -22,17 +19,31 @@ import '../../features/finance/support_disputes_screen.dart';
 import 'package:velix_core/velix_core.dart';
 import '../../features/profile/partner_profile_screen.dart';
 import '../../features/dev_preview_screen.dart';
+import 'app_shell.dart';
 import 'routes.dart';
 
-final GoRouter partnerAppRouter = GoRouter(
-  initialLocation: AppRoutes.launch,
+/// The app's router. Tests build their own with [createPartnerAppRouter].
+final GoRouter partnerAppRouter = createPartnerAppRouter();
+
+GoRouter createPartnerAppRouter({String initialLocation = AppRoutes.launch}) => GoRouter(
+  initialLocation: initialLocation,
   routes: [
+    // The four hubs, under one navigation bar (app_shell.dart).
+    StatefulShellRoute.indexedStack(
+      builder: (context, state, shell) => PartnerAppShell(shell: shell),
+      branches: [
+        StatefulShellBranch(routes: [GoRoute(path: AppRoutes.partnerHome, builder: (context, state) => const PartnerHomeScreen())]),
+        StatefulShellBranch(routes: [GoRoute(path: AppRoutes.partnerBookings, builder: (context, state) => const PartnerBookingsScreen())]),
+        StatefulShellBranch(routes: [GoRoute(path: AppRoutes.myVehicles, builder: (context, state) => const MyVehiclesScreen())]),
+        StatefulShellBranch(routes: [GoRoute(path: AppRoutes.earnings, builder: (context, state) => const EarningsScreen())]),
+      ],
+    ),
     GoRoute(path: AppRoutes.devPreview, builder: (context, state) => const DevPreviewScreen()),
     GoRoute(path: AppRoutes.launch, builder: (context, state) => const LaunchScreen()),
     GoRoute(path: AppRoutes.vendorOnboarding1, builder: (context, state) => const VendorOnboarding1Screen()),
-    GoRoute(path: AppRoutes.vendorOnboarding2, builder: (context, state) => const VendorOnboarding2Screen()),
-    GoRoute(path: AppRoutes.vendorOnboarding3, builder: (context, state) => const VendorOnboarding3Screen()),
-    GoRoute(path: AppRoutes.vendorOnboarding4, builder: (context, state) => const VendorOnboarding4Screen()),
+    GoRoute(path: AppRoutes.vendorOnboarding2, redirect: (_, __) => AppRoutes.vendorOnboarding1),
+    GoRoute(path: AppRoutes.vendorOnboarding3, redirect: (_, __) => AppRoutes.vendorOnboarding1),
+    GoRoute(path: AppRoutes.vendorOnboarding4, redirect: (_, __) => AppRoutes.vendorOnboarding1),
     
     GoRoute(path: AppRoutes.partnerSignIn, builder: (context, state) => const PartnerSignInScreen()),
     GoRoute(path: AppRoutes.createAccount, builder: (context, state) => const CreateAccountScreen()),
@@ -44,8 +55,6 @@ final GoRouter partnerAppRouter = GoRouter(
     ),
     GoRoute(path: AppRoutes.partnerSetUp, builder: (context, state) => const PartnerSetUpScreen()),
     
-    GoRoute(path: AppRoutes.partnerHome, builder: (context, state) => const PartnerHomeScreen()),
-    GoRoute(path: AppRoutes.myVehicles, builder: (context, state) => const MyVehiclesScreen()),
     GoRoute(
       path: AppRoutes.addVehicle,
       builder: (context, state) => AddVehicleScreen(
@@ -53,7 +62,6 @@ final GoRouter partnerAppRouter = GoRouter(
       ),
     ),
     
-    GoRoute(path: AppRoutes.partnerBookings, builder: (context, state) => const PartnerBookingsScreen()),
     GoRoute(path: AppRoutes.verifyPickup1, builder: (context, state) => const VerifyPickup1Screen()),
     GoRoute(
       path: AppRoutes.verifyPickup2,
@@ -70,7 +78,6 @@ final GoRouter partnerAppRouter = GoRouter(
       ),
     ),
     
-    GoRoute(path: AppRoutes.earnings, builder: (context, state) => const EarningsScreen()),
     GoRoute(path: AppRoutes.supportDisputes, builder: (context, state) => const SupportDisputesScreen()),
     GoRoute(path: AppRoutes.partnerProfile, builder: (context, state) => const PartnerProfileScreen()),
   ],
