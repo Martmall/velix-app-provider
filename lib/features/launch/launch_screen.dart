@@ -35,7 +35,7 @@ class _LaunchScreenState extends ConsumerState<LaunchScreen> {
   Widget build(BuildContext context) {
     return const Scaffold(
       backgroundColor: VelixPalette.paper,
-      body: SafeArea(child: Center(child: VelixLogoHeader())),
+      body: SafeArea(child: Center(child: VelixLogo(height: 72))),
     );
   }
 }

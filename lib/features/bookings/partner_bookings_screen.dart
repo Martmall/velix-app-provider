@@ -8,7 +8,6 @@ import 'package:velix_core/velix_core.dart';
 
 import '../../core/routing/routes.dart';
 import '../../providers/partner_app_providers.dart';
-import '../../shared/countdown.dart';
 
 /// The partner's bookings, by what needs doing (backend booking-states.ts):
 ///   - Requests: waiting for the partner's answer, with the time left; accept or decline.
@@ -133,13 +132,11 @@ class _PartnerBookingsScreenState extends ConsumerState<PartnerBookingsScreen> {
 
     return Scaffold(
       backgroundColor: scheme.surface,
-      appBar: AppBar(
-        backgroundColor: scheme.surface,
-        leading: const VelixBackButton(fallbackRoute: AppRoutes.partnerHome),
-        title: const Text('Bookings'),
-      ),
-      body: Column(
+      body: SafeArea(
+        bottom: false,
+        child: Column(
         children: [
+          const Align(alignment: Alignment.centerLeft, child: VelixPageTitle('Bookings', padding: EdgeInsets.fromLTRB(16, 16, 16, 8))),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: VelixSpacing.gutter, vertical: 12),
@@ -189,20 +186,7 @@ class _PartnerBookingsScreenState extends ConsumerState<PartnerBookingsScreen> {
                   ),
           ),
         ],
-      ),
-      bottomNavigationBar: AppBottomNavBar(
-        currentIndex: 2,
-        isPartner: true,
-        onTap: (index) {
-          const routes = [
-            AppRoutes.partnerHome,
-            AppRoutes.myVehicles,
-            AppRoutes.partnerBookings,
-            AppRoutes.earnings,
-            AppRoutes.partnerProfile,
-          ];
-          if (index != 2) context.go(routes[index]);
-        },
+        ),
       ),
     );
   }
@@ -290,7 +274,7 @@ class _BookingTicket extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 4),
-              Text(b.status.label, style: text.bodySmall!.copyWith(color: scheme.onSurfaceVariant)),
+              Text(partnerStatusLabel(b.status), style: text.bodySmall!.copyWith(color: scheme.onSurfaceVariant)),
             ],
           ),
         ),
@@ -564,3 +548,10 @@ class _DeclineSheetState extends State<_DeclineSheet> {
     );
   }
 }
+
+/// The booking's state from the partner's side (the shared labels are written for customers).
+String partnerStatusLabel(BookingStatus s) => switch (s) {
+      BookingStatus.awaitingPartner => 'Needs your answer',
+      BookingStatus.awaitingPayment => 'Accepted, waiting for payment',
+      _ => s.label,
+    };

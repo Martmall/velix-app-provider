@@ -1,7 +1,11 @@
+// Business verification: the business name and its CAC registration document, uploaded for
+// Velix to review (POST /provider/documents). Until it's approved, the partner can set up their
+// cars, but they don't go live. Reachable after sign-up and from Account.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:velix_core/velix_core.dart';
+
 import '../../core/routing/routes.dart';
 import '../../providers/partner_app_providers.dart';
 
@@ -14,369 +18,125 @@ class PartnerSetUpScreen extends ConsumerStatefulWidget {
 
 class _PartnerSetUpScreenState extends ConsumerState<PartnerSetUpScreen> {
   final _formKey = GlobalKey<FormState>();
-  late TextEditingController _businessNameController;
-
-  // Picked locally; uploaded on submit (POST /provider/documents).
+  late final TextEditingController _businessName;
   UploadFile? _document;
-  bool get _isDocUploaded => _document != null;
-  String? get _uploadedDocName => _document?.name;
   bool _isLoading = false;
+  bool _sent = false;
 
   @override
   void initState() {
     super.initState();
-    final auth = ref.read(partnerAuthProvider);
-    _businessNameController = TextEditingController(text: auth.user?.businessName ?? '');
+    _businessName = TextEditingController(text: ref.read(partnerAuthProvider).user?.businessName ?? '');
   }
 
   @override
   void dispose() {
-    _businessNameController.dispose();
+    _businessName.dispose();
     super.dispose();
   }
 
   Future<void> _pickDocument() async {
-    final result = await ImagePickerModal.show(
-      context: context,
-      title: 'Attach Business / CAC Document',
-      isDocument: true,
-      category: 'cac',
-    );
-    if (result != null && mounted) {
-      setState(() => _document = result);
-      VelixToast.showInfo(context, '${result.name} attached. It uploads when you submit.');
-    }
+    final result = await ImagePickerModal.show(context: context, title: 'Your CAC registration document', isDocument: true, category: 'cac');
+    if (result != null && mounted) setState(() => _document = result);
   }
 
-  Future<void> _submitKYC() async {
+  Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     final document = _document;
     if (document == null) {
-      VelixToast.showInfo(context, 'Please attach your business registration document (PDF/Image).');
+      VelixToast.showInfo(context, 'Attach your CAC registration document (PDF or photo).');
       return;
     }
     setState(() => _isLoading = true);
-    final status = await ref.read(partnerAuthProvider.notifier).submitBusinessDocuments(
-          [document],
-          businessName: _businessNameController.text.trim(),
-        );
+    final status = await ref.read(partnerAuthProvider.notifier).submitBusinessDocuments([document], businessName: _businessName.text.trim());
     if (!mounted) return;
-    setState(() => _isLoading = false);
+    setState(() {
+      _isLoading = false;
+      _sent = status != null;
+    });
     if (status == null) {
-      VelixToast.showError(context, ref.read(partnerAuthProvider).error ?? 'Upload failed. Please try again.');
-      return;
+      VelixToast.showError(context, ref.read(partnerAuthProvider).error ?? "The upload didn't go through. Please try again.");
+    } else {
+      ref.invalidate(partnerVerificationProvider);
     }
-    _showUnderReviewDialog();
   }
 
-  void _showUnderReviewDialog() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardBg = isDark ? VelixPalette.nightPaper : VelixPalette.paper;
-    final textColor = isDark ? VelixPalette.paper : VelixPalette.ink;
-    final subtextColor = isDark ? VelixPalette.nightMuted : VelixPalette.muted;
-    final docBoxBg = isDark ? VelixPalette.nightStone3 : VelixPalette.stone;
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: cardBg,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Row(
-          children: [
-            const Icon(Icons.hourglass_top, color: VelixPalette.copper, size: 28),
-            const SizedBox(width: 10),
-            Text('Under Admin Review', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: textColor)),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Your business details and registration documents have been submitted to the Admin Verification Desk.',
-              style: TextStyle(fontSize: 14, color: isDark ? VelixPalette.nightMuted : VelixPalette.muted),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: docBoxBg,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.description, color: textColor, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _uploadedDocName ?? 'CAC_Certificate.pdf',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: textColor),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Once an Administrator approves your documents in the Admin Portal, your fleet and booking dashboard will be fully activated.',
-              style: TextStyle(fontSize: 12, color: subtextColor),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              context.go(AppRoutes.partnerHome);
-            },
-            child: const Text('Go to Dashboard (Pending Approval)', style: TextStyle(color: VelixPalette.copper, fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
-    );
-  }
+  void _toHome() => context.go(AppRoutes.partnerHome);
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final scaffoldBg = isDark ? VelixPalette.nightStone : VelixPalette.stone;
-    final cardBg = isDark ? VelixPalette.nightPaper : VelixPalette.paper;
-    final textColor = isDark ? VelixPalette.paper : VelixPalette.ink;
-    final subtextColor = isDark ? VelixPalette.nightMuted : VelixPalette.muted;
-    final borderColor = isDark ? VelixPalette.nightLine : VelixPalette.line;
-    final inputBg = isDark ? VelixPalette.nightStone3 : VelixPalette.stone;
-
-    final auth = ref.watch(partnerAuthProvider);
-    final hasSubmitted = auth.user?.cacDocumentUrl != null || _isDocUploaded;
-    final isApproved = auth.user?.cacStatus == 'approved';
-
-    return Scaffold(
-      backgroundColor: scaffoldBg,
-      appBar: AppBar(
-        backgroundColor: cardBg,
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(Icons.arrow_back_ios_new, color: textColor, size: 16),
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              context.go(AppRoutes.partnerSignIn);
-            }
-          },
-        ),
-        title: Text(
-          'Vendor Business Setup',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor),
-        ),
-        actions: [
-          IconButton(
-            icon: Icon(isDark ? Icons.light_mode_outlined : Icons.brightness_2_outlined, color: textColor),
-            onPressed: () {
-              ref.read(appThemeModeProvider.notifier).state = isDark ? ThemeMode.light : ThemeMode.dark;
-            },
-          ),
-        ],
-        centerTitle: true,
-      ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: Form(
-            key: _formKey,
+    if (_sent) {
+      return Scaffold(
+        bottomNavigationBar: VelixDock(child: VelixButton('Add your first car', onPressed: () {
+          context.go(AppRoutes.partnerHome);
+          context.push(AppRoutes.addVehicle);
+        })),
+        body: SafeArea(
+          child: Center(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Text('Business Verification', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: textColor)),
-                const SizedBox(height: 6),
-                Text('Enter business details and upload tax / CAC registration documentation.', style: TextStyle(fontSize: 13, color: subtextColor)),
-                const SizedBox(height: 20),
-
-                // Submission Status Card (if submitted)
-                if (hasSubmitted) ...[
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: isApproved
-                          ? (isDark ? VelixPalette.nightGoSoft : VelixPalette.goSoft)
-                          : (isDark ? VelixPalette.nightAmberSoft : VelixPalette.amberSoft),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: isApproved ? VelixPalette.go : VelixPalette.brass,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              isApproved ? Icons.verified : Icons.hourglass_top,
-                              color: isApproved ? VelixPalette.go : VelixPalette.brass,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              isApproved ? 'CAC Approved by Administrator' : 'Status: Under Admin Review',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
-                                color: isApproved ? VelixPalette.go : VelixPalette.onAmberSoft,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          isApproved
-                              ? 'Your business verification has been approved. Your fleet listings and vendor payouts are fully activated.'
-                              : 'Your submitted CAC documents are being audited by the Velix Verification Desk at /admin/partner-verification.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isApproved ? (isDark ? VelixPalette.nightOnGoSoft : VelixPalette.onGoSoft) : (isDark ? VelixPalette.nightOnAmberSoft : VelixPalette.onAmberSoft),
-                          ),
-                        ),
-                        if (_uploadedDocName != null) ...[
-                          const SizedBox(height: 10),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: cardBg,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.picture_as_pdf, color: VelixPalette.claim, size: 18),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    _uploadedDocName!,
-                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: textColor),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                const Text('Attached', style: TextStyle(fontSize: 11, color: VelixPalette.go, fontWeight: FontWeight.bold)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                ],
-
-                // Card Container
-                Container(
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    color: cardBg,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: borderColor),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Business Name', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: textColor)),
-                      const SizedBox(height: 8),
-                      TextFormField(
-                        controller: _businessNameController,
-                        style: TextStyle(fontSize: 14, color: textColor),
-                        decoration: _buildInputDecoration('e.g. Adebayo Luxury Motors Ltd', inputBg, borderColor, subtextColor),
-                        validator: (value) => value == null || value.trim().isEmpty ? 'Please enter registered business name' : null,
-                      ),
-                      const SizedBox(height: 18),
-                      Text('CAC / Registration Document', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: textColor)),
-                      const SizedBox(height: 8),
-                      InkWell(
-                        onTap: _pickDocument,
-                        borderRadius: BorderRadius.circular(14),
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: inputBg,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: _isDocUploaded ? VelixPalette.go : borderColor,
-                              width: _isDocUploaded ? 1.5 : 1.0,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 44,
-                                height: 44,
-                                decoration: BoxDecoration(
-                                  color: _isDocUploaded ? VelixPalette.goSoft : (isDark ? VelixPalette.nightCopperSoft : VelixPalette.copperSoft),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Icon(
-                                  _isDocUploaded ? Icons.check_circle : Icons.upload_file,
-                                  color: _isDocUploaded ? VelixPalette.go : VelixPalette.copper,
-                                  size: 24,
-                                ),
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      _isDocUploaded ? (_uploadedDocName ?? 'Document Attached') : 'Attach CAC Certificate (PDF/JPG)',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.bold,
-                                        color: _isDocUploaded ? VelixPalette.go : textColor,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      _isDocUploaded ? 'Tap to replace file' : 'Max size 10MB',
-                                      style: TextStyle(fontSize: 11, color: subtextColor),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Icon(Icons.chevron_right, color: subtextColor, size: 20),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                const VelixStatePanel(
+                  icon: Icons.hourglass_top_rounded,
+                  title: 'Your business is in review',
+                  message: "We'll tell you when it's checked. Meanwhile you can add your cars; they go live once you're verified and each listing is approved.",
                 ),
-                const SizedBox(height: 24),
-                PartnerOrangeButton(
-                  text: hasSubmitted ? 'Update Verification Details' : 'Complete Verification & Open Dashboard',
-                  isLoading: _isLoading,
-                  onPressed: _submitKYC,
-                ),
-                const SizedBox(height: 30),
+                VelixButton.quiet('Go to Home', onPressed: _toHome),
               ],
             ),
           ),
         ),
-      ),
-    );
-  }
+      );
+    }
 
-  InputDecoration _buildInputDecoration(String hint, Color inputBg, Color borderColor, Color hintColor) {
-    return InputDecoration(
-      hintText: hint,
-      hintStyle: TextStyle(color: hintColor, fontSize: 13),
-      filled: true,
-      fillColor: inputBg,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: borderColor)),
-      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: borderColor)),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: VelixPalette.copper, width: 1.5)),
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final doc = _document;
+    return Scaffold(
+      appBar: VelixTopBar(actions: [VelixButton.quiet('Skip for now', onPressed: _toHome)]),
+      bottomNavigationBar: VelixDock(child: VelixButton('Send for review', busy: _isLoading, onPressed: _submit)),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 24),
+          children: [
+            const VelixPageTitle(
+              'Verify your business',
+              subtitle: 'Velix checks every partner before their cars go live. It usually takes a day.',
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: VelixField(
+                label: 'Business name',
+                controller: _businessName,
+                textCapitalization: TextCapitalization.words,
+                hint: 'As registered with the CAC',
+                validator: (v) => (v ?? '').trim().length < 2 ? 'Enter your business name' : null,
+              ),
+            ),
+            const SizedBox(height: 16),
+            VelixGroup(
+              children: [
+                VelixRow(
+                  icon: doc == null ? Icons.description_outlined : Icons.check_rounded,
+                  title: 'CAC registration document',
+                  subtitle: doc == null ? 'PDF or a clear photo, up to 10 MB' : '${doc.name} · tap to replace',
+                  trailing: doc == null ? const VelixTag('Attach', tone: VelixTagTone.brand) : const VelixTag('Attached', tone: VelixTagTone.success),
+                  onTap: _pickDocument,
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                'Only the Velix team reviewing your business sees this document.',
+                style: text.bodySmall!.copyWith(color: scheme.onSurfaceVariant),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

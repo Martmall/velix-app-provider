@@ -1,9 +1,15 @@
+// Support and disputes: raise a dispute on a booking (damage, late return, fines...), see the
+// partner's disputes and their status, or message Velix support about anything else.
+// (The full dispute flow with return evidence comes with the return handover.)
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:velix_core/velix_core.dart';
-import '../../core/routing/routes.dart';
+
 import '../../providers/partner_app_providers.dart';
+import '../../shared/formats.dart';
+
+const _reasons = ['Vehicle Damage', 'Late Return Penalty', 'Traffic Fine / Toll Charge', 'Fuel Refill Fee', 'Cleanliness / Detailing Fee'];
 
 class SupportDisputesScreen extends ConsumerStatefulWidget {
   const SupportDisputesScreen({super.key});
@@ -13,451 +19,238 @@ class SupportDisputesScreen extends ConsumerStatefulWidget {
 }
 
 class _SupportDisputesScreenState extends ConsumerState<SupportDisputesScreen> {
-  final _messageController = TextEditingController();
-  final _subjectController = TextEditingController();
-  bool _isSending = false;
-  final List<DisputeModel> _localDisputes = [];
-
-  void _showNewDisputeModal(List<BookingModel> bookings) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardBg = isDark ? VelixPalette.nightPaper : VelixPalette.paper;
-    final textColor = isDark ? VelixPalette.paper : VelixPalette.ink;
-    final borderColor = isDark ? VelixPalette.nightLine : VelixPalette.line;
-    final inputBg = isDark ? VelixPalette.nightStone3 : VelixPalette.stone;
-
-    if (bookings.isEmpty) {
-      VelixToast.showInfo(context, 'Disputes are raised on a booking. Use the support form below for anything else.');
-      return;
-    }
-    // Label -> booking, so the full id is sent (the label shows a shortened one).
-    final byLabel = {
-      for (final b in bookings) '${b.id.substring(b.id.length > 6 ? b.id.length - 6 : 0).toUpperCase()} (${b.carName})': b,
-    };
-    final bookingOptions = byLabel.keys.toList();
-
-    final reasonController = TextEditingController();
-    final amountController = TextEditingController();
-    String selectedBooking = bookingOptions.first;
-    String selectedReason = 'Vehicle Damage';
-    bool isSubmitting = false;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: cardBg,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            return SingleChildScrollView(
-              padding: EdgeInsets.only(
-                top: 24,
-                left: 20,
-                right: 20,
-                bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Submit Damage / Dispute Claim', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor)),
-                      IconButton(icon: Icon(Icons.close, color: isDark ? Colors.white70 : VelixPalette.muted), onPressed: () => Navigator.pop(context)),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text('Select Associated Booking', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: textColor)),
-                  const SizedBox(height: 6),
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedBooking,
-                    dropdownColor: cardBg,
-                    style: TextStyle(color: textColor, fontSize: 13),
-                    decoration: InputDecoration(
-                      filled: true,
-                      fillColor: inputBg,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                    ),
-                    items: bookingOptions.map((b) => DropdownMenuItem(value: b, child: Text(b, style: TextStyle(color: textColor, fontSize: 13)))).toList(),
-                    onChanged: (val) => setModalState(() => selectedBooking = val!),
-                  ),
-                  const SizedBox(height: 14),
-                  Text('Claim Category / Reason', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: textColor)),
-                  const SizedBox(height: 6),
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedReason,
-                    dropdownColor: cardBg,
-                    style: TextStyle(color: textColor, fontSize: 13),
-                    decoration: InputDecoration(
-                      filled: true,
-                      fillColor: inputBg,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                    ),
-                    items: [
-                      'Vehicle Damage',
-                      'Late Return Penalty',
-                      'Traffic Fine / Toll Charge',
-                      'Fuel Refill Fee',
-                      'Cleanliness / Detailing Fee',
-                    ].map((r) => DropdownMenuItem(value: r, child: Text(r, style: TextStyle(color: textColor, fontSize: 13)))).toList(),
-                    onChanged: (val) => setModalState(() => selectedReason = val!),
-                  ),
-                  const SizedBox(height: 14),
-                  Text('Claim Amount (₦)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: textColor)),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: amountController,
-                    keyboardType: TextInputType.number,
-                    style: TextStyle(color: textColor, fontSize: 14),
-                    decoration: InputDecoration(
-                      hintText: 'e.g. 45000',
-                      hintStyle: TextStyle(color: isDark ? Colors.white38 : VelixPalette.lineStrong),
-                      filled: true,
-                      fillColor: inputBg,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text('Description of Evidence', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: textColor)),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: reasonController,
-                    maxLines: 2,
-                    style: TextStyle(color: textColor, fontSize: 13),
-                    decoration: InputDecoration(
-                      hintText: 'Provide details regarding the claim...',
-                      hintStyle: TextStyle(color: isDark ? Colors.white38 : VelixPalette.lineStrong),
-                      filled: true,
-                      fillColor: inputBg,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  GestureDetector(
-                    onTap: () async {
-                      // Disputes are text-only on the backend for now.
-                      VelixToast.showInfo(context, 'Photo evidence is coming soon -- describe the damage in the details.');
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: inputBg,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: borderColor),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.camera_alt,
-                            color: VelixPalette.copper,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'Attach Damage Evidence Photo',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.normal,
-                                color: textColor,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  PartnerOrangeButton(
-                    text: 'Submit Dispute Claim',
-                    isLoading: isSubmitting,
-                    onPressed: () async {
-                      final booking = byLabel[selectedBooking]!;
-                      final amount = double.tryParse(amountController.text.replaceAll(',', '').trim());
-                      // The dispute API has no amount field; the claim travels in the description.
-                      final description = [
-                        reasonController.text.trim(),
-                        if (amount != null && amount > 0) 'Claimed amount: ₦${amount.toStringAsFixed(0)}',
-                      ].where((line) => line.isNotEmpty).join('\n');
-                      setModalState(() => isSubmitting = true);
-                      try {
-                        final dispute = await ref.read(supportRepoProvider).createDispute(
-                              bookingId: booking.id,
-                              reason: selectedReason,
-                              description: description,
-                            );
-                        if (mounted) setState(() => _localDisputes.insert(0, dispute));
-                        if (context.mounted) Navigator.pop(context);
-                        if (mounted) VelixToast.showSuccess(this.context, 'Dispute raised. Velix support will review it.');
-                      } catch (e) {
-                        setModalState(() => isSubmitting = false);
-                        if (mounted) VelixToast.showError(this.context, ApiClient.parseErrorMessage(e));
-                      }
-                    },
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Future<void> _sendMessage() async {
-    final message = _messageController.text.trim();
-    if (message.isEmpty) return;
-    setState(() => _isSending = true);
-    try {
-      await ref.read(supportRepoProvider).createSupportTicket(
-            subject: _subjectController.text.trim().isNotEmpty ? _subjectController.text.trim() : 'Partner Support Request',
-            category: 'Partner Inquiry',
-            description: message,
-          );
-      if (!mounted) return;
-      _messageController.clear();
-      _subjectController.clear();
-      VelixToast.showSuccess(context, 'Support ticket submitted. We\'ll reply by email or in the app.', title: 'Ticket Submitted');
-    } catch (e) {
-      if (mounted) VelixToast.showError(context, ApiClient.parseErrorMessage(e));
-    } finally {
-      if (mounted) setState(() => _isSending = false);
-    }
-  }
+  final _subject = TextEditingController();
+  final _message = TextEditingController();
+  bool _sending = false;
+  bool _loading = true;
+  final List<DisputeModel> _disputes = [];
 
   @override
   void initState() {
     super.initState();
-    _loadDisputes();
+    _load();
   }
 
-  Future<void> _loadDisputes() async {
+  @override
+  void dispose() {
+    _subject.dispose();
+    _message.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
     try {
-      final disputes = await ref.read(supportRepoProvider).getMyDisputes();
-      if (mounted) {
-        setState(() => _localDisputes
-          ..clear()
-          ..addAll(disputes));
-      }
+      final list = await ref.read(supportRepoProvider).getMyDisputes();
+      if (mounted) setState(() => _disputes..clear()..addAll(list));
     } catch (_) {
       // The list stays empty; raising a dispute still works.
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _send() async {
+    final message = _message.text.trim();
+    if (message.isEmpty) {
+      VelixToast.showInfo(context, 'Write your message first.');
+      return;
+    }
+    setState(() => _sending = true);
+    try {
+      await ref.read(supportRepoProvider).createSupportTicket(
+            subject: _subject.text.trim().isNotEmpty ? _subject.text.trim() : 'Partner support request',
+            category: 'Partner Inquiry',
+            description: message,
+          );
+      if (!mounted) return;
+      _message.clear();
+      _subject.clear();
+      VelixToast.showSuccess(context, "Sent. We'll reply by email or in the app.");
+    } catch (e) {
+      if (mounted) VelixToast.showError(context, ApiClient.parseErrorMessage(e));
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _newDispute(List<BookingModel> bookings) async {
+    if (bookings.isEmpty) {
+      VelixToast.showInfo(context, 'Disputes are raised on a booking. Use the message form for anything else.');
+      return;
+    }
+    final dispute = await showModalBottomSheet<DisputeModel>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _DisputeSheet(bookings: bookings),
+    );
+    if (dispute != null && mounted) {
+      setState(() => _disputes.insert(0, dispute));
+      VelixToast.showSuccess(context, 'Dispute raised. Velix support will review it.');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final scaffoldBg = isDark ? VelixPalette.nightStone : VelixPalette.stone;
-    final cardBg = isDark ? VelixPalette.nightPaper : VelixPalette.paper;
-    final textColor = isDark ? VelixPalette.paper : VelixPalette.ink;
-    final subtextColor = isDark ? VelixPalette.nightMuted : VelixPalette.muted;
-    final borderColor = isDark ? VelixPalette.nightLine : VelixPalette.line;
-    final inputBg = isDark ? VelixPalette.nightStone3 : VelixPalette.stone;
-
-    final bookingsAsync = ref.watch(partnerBookingsProvider);
-    final bookings = bookingsAsync.valueOrNull ?? [];
-
+    final bookings = (ref.watch(partnerBookingsProvider).valueOrNull ?? const <BookingModel>[])
+        .where((b) => b.status == BookingStatus.completed || b.status == BookingStatus.active)
+        .toList();
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      backgroundColor: scaffoldBg,
-      appBar: AppBar(
-        backgroundColor: cardBg,
-        elevation: 0,
-        leading: const VelixBackButton(fallbackRoute: AppRoutes.partnerHome),
-        title: Text(
-          'Support & Dispute Claims',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor),
-        ),
-        actions: [
-          IconButton(
-            icon: Icon(isDark ? Icons.light_mode_outlined : Icons.brightness_2_outlined, color: textColor),
-            onPressed: () {
-              ref.read(appThemeModeProvider.notifier).state = isDark ? ThemeMode.light : ThemeMode.dark;
-            },
+      appBar: const VelixTopBar(title: 'Support and disputes'),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
+        children: [
+          VelixSection(
+            title: 'Disputes',
+            action: 'Raise a dispute',
+            onAction: () => _newDispute(bookings),
+            padChild: false,
+            child: _loading
+                ? const VelixListSkeleton(rows: 1)
+                : _disputes.isEmpty
+                    ? const VelixGroup(children: [
+                        VelixRow(
+                          icon: Icons.gavel_rounded,
+                          title: 'No disputes',
+                          subtitle: 'If a rental ends with damage, a late return or unpaid charges, raise it here.',
+                        ),
+                      ])
+                    : VelixGroup(
+                        children: [
+                          for (final d in _disputes)
+                            VelixRow(
+                              title: d.reason,
+                              subtitle: '${d.carName} · ${shortDate(d.createdAt)}',
+                              trailing: VelixTag(
+                                switch (d.status) {
+                                  DisputeStatus.pending => 'Open',
+                                  DisputeStatus.underReview => 'In review',
+                                  DisputeStatus.resolved => 'Resolved',
+                                  DisputeStatus.rejected => 'Closed',
+                                },
+                                tone: switch (d.status) {
+                                  DisputeStatus.resolved => VelixTagTone.success,
+                                  DisputeStatus.underReview => VelixTagTone.brand,
+                                  _ => VelixTagTone.neutral,
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
+          ),
+          VelixSection(
+            title: 'Message Velix support',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('For anything else: payouts, listings, a customer. We reply by email or in the app.',
+                    style: text.bodySmall!.copyWith(color: scheme.onSurfaceVariant)),
+                const SizedBox(height: 12),
+                VelixField(label: 'Subject (optional)', controller: _subject, textCapitalization: TextCapitalization.sentences),
+                const SizedBox(height: 12),
+                VelixField(label: 'Message', controller: _message, maxLines: 5, textCapitalization: TextCapitalization.sentences),
+                const SizedBox(height: 16),
+                VelixButton('Send message', busy: _sending, onPressed: _send),
+              ],
+            ),
           ),
         ],
-        centerTitle: true,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20.0),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                Expanded(child: _buildMetricBox('${_localDisputes.length}', 'Open Claims', cardBg, textColor, subtextColor, borderColor)),
-                const SizedBox(width: 10),
-                Expanded(child: _buildMetricBox('0', 'Under Review', cardBg, textColor, subtextColor, borderColor)),
-                const SizedBox(width: 10),
-                Expanded(child: _buildMetricBox('0', 'Resolved', cardBg, textColor, subtextColor, borderColor)),
-              ],
-            ),
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('DISPUTE CLAIMS HISTORY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: textColor, letterSpacing: 0.5)),
-                GestureDetector(
-                  onTap: () => _showNewDisputeModal(bookings),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    decoration: BoxDecoration(color: VelixPalette.copper, borderRadius: BorderRadius.circular(16)),
-                    child: const Text('+ New Claim', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: VelixPalette.paper)),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (_localDisputes.isEmpty)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: cardBg,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: borderColor),
-                ),
-                child: Column(
-                  children: [
-                    Icon(Icons.verified_user_outlined, size: 36, color: subtextColor),
-                    const SizedBox(height: 8),
-                    Text(
-                      'No Active Disputes',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: textColor),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'If a trip incurs damage, late return, or toll charges, file a claim here for rapid Velix resolution.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12, color: subtextColor),
-                    ),
-                  ],
-                ),
-              )
-            else
-              Column(
-                children: _localDisputes.map((dsp) {
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(16), border: Border.all(color: borderColor)),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(dsp.reason, style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: textColor)),
-                            Text('₦${dsp.claimAmount.toStringAsFixed(0)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: VelixPalette.copper)),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text('Booking ID: ${dsp.bookingId} • ${dsp.carName}', style: TextStyle(fontSize: 11, color: subtextColor)),
-                        const SizedBox(height: 8),
-                        Text(dsp.description, style: TextStyle(fontSize: 12, color: textColor)),
-                        const SizedBox(height: 10),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(color: VelixPalette.amberSoft, borderRadius: BorderRadius.circular(6), border: Border.all(color: VelixPalette.amberSoft)),
-                          child: Text('Status: ${dsp.status.name.toUpperCase()}', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: VelixPalette.onAmberSoft)),
-                        ),
-                      ],
-                    ),
-                  );
-                }).toList(),
-              ),
-            const SizedBox(height: 20),
-            // Contact Support
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(16), border: Border.all(color: borderColor)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Velix Host Support Desk', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: textColor)),
-                  const SizedBox(height: 4),
-                  Text('Reach out directly to the Velix Partner Support team', style: TextStyle(fontSize: 12, color: subtextColor)),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _subjectController,
-                    style: TextStyle(color: textColor, fontSize: 13),
-                    decoration: InputDecoration(
-                      hintText: 'Subject / Category (optional)...',
-                      hintStyle: TextStyle(color: isDark ? Colors.white38 : VelixPalette.lineStrong),
-                      filled: true,
-                      fillColor: inputBg,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _messageController,
-                    maxLines: 3,
-                    style: TextStyle(color: textColor, fontSize: 13),
-                    decoration: InputDecoration(
-                      hintText: 'Type your message or inquiry...',
-                      hintStyle: TextStyle(color: isDark ? Colors.white38 : VelixPalette.lineStrong),
-                      filled: true,
-                      fillColor: inputBg,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: borderColor)),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  PartnerOrangeButton(text: 'Submit Support Ticket', isLoading: _isSending, onPressed: _sendMessage),
-                ],
-              ),
-            ),
-            const SizedBox(height: 30),
-          ],
-        ),
-      ),
-      bottomNavigationBar: AppBottomNavBar(
-        currentIndex: 4,
-        isPartner: true,
-        onTap: (index) {
-          switch (index) {
-            case 0:
-              context.go(AppRoutes.partnerHome);
-              break;
-            case 1:
-              context.go(AppRoutes.myVehicles);
-              break;
-            case 2:
-              context.go(AppRoutes.partnerBookings);
-              break;
-            case 3:
-              context.go(AppRoutes.earnings);
-              break;
-            case 4:
-              context.go(AppRoutes.partnerProfile);
-              break;
-          }
-        },
       ),
     );
   }
+}
 
-  Widget _buildMetricBox(String count, String label, Color cardBg, Color textColor, Color subtextColor, Color borderColor) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 16),
-      decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(16), border: Border.all(color: borderColor)),
-      child: Column(
-        children: [
-          Text(count, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: textColor)),
-          const SizedBox(height: 2),
-          Text(label, style: TextStyle(fontSize: 12, color: subtextColor)),
-        ],
+class _DisputeSheet extends ConsumerStatefulWidget {
+  const _DisputeSheet({required this.bookings});
+
+  final List<BookingModel> bookings;
+
+  @override
+  ConsumerState<_DisputeSheet> createState() => _DisputeSheetState();
+}
+
+class _DisputeSheetState extends ConsumerState<_DisputeSheet> {
+  late BookingModel _booking = widget.bookings.first;
+  String _reason = _reasons.first;
+  final _details = TextEditingController();
+  final _amount = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _details.dispose();
+    _amount.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_details.text.trim().length < 10) {
+      VelixToast.showInfo(context, 'Describe what happened.');
+      return;
+    }
+    final amount = double.tryParse(_amount.text.trim());
+    // The dispute API has no amount field; the claim travels in the description.
+    final description = [
+      _details.text.trim(),
+      if (amount != null && amount > 0) 'Claimed amount: ₦${amount.toStringAsFixed(0)}',
+    ].join('\n');
+    setState(() => _busy = true);
+    try {
+      final dispute = await ref.read(supportRepoProvider).createDispute(bookingId: _booking.id, reason: _reason, description: description);
+      if (mounted) Navigator.pop(context, dispute);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      VelixToast.showError(context, ApiClient.parseErrorMessage(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(context).bottom + MediaQuery.paddingOf(context).bottom),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Raise a dispute', style: text.titleLarge),
+            const SizedBox(height: 16),
+            Text('Booking', style: text.labelMedium),
+            const SizedBox(height: 6),
+            DropdownButtonFormField<BookingModel>(
+              initialValue: _booking,
+              isExpanded: true,
+              items: [
+                for (final b in widget.bookings)
+                  DropdownMenuItem(value: b, child: Text('${bookingReference(b.id)} · ${b.carName}', overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (b) => setState(() => _booking = b ?? _booking),
+            ),
+            const SizedBox(height: 16),
+            Text('What is it about?', style: text.labelMedium),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [for (final r in _reasons) ChoiceChip(label: Text(r), selected: r == _reason, onSelected: (_) => setState(() => _reason = r))],
+            ),
+            const SizedBox(height: 16),
+            VelixField(label: 'What happened', controller: _details, maxLines: 4, textCapitalization: TextCapitalization.sentences),
+            const SizedBox(height: 12),
+            VelixField(
+              label: 'Amount you are claiming (₦, optional)',
+              controller: _amount,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            ),
+            const SizedBox(height: 20),
+            VelixButton('Raise dispute', busy: _busy, onPressed: _submit),
+          ],
+        ),
       ),
     );
   }
