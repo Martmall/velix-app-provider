@@ -13,6 +13,8 @@ import 'package:velix_partner/features/finance/earnings_screen.dart';
 import 'package:velix_partner/features/finance/support_disputes_screen.dart';
 import 'package:velix_partner/features/launch/launch_screen.dart';
 import 'package:velix_partner/features/profile/partner_profile_screen.dart';
+import 'package:velix_partner/features/profile/partner_notifications_screen.dart';
+import 'package:velix_partner/features/profile/bank_account_sheet.dart';
 import 'package:velix_partner/features/vendor_onboarding/vendor_onboarding1_screen.dart';
 
 import 'harness.dart';
@@ -34,6 +36,8 @@ void main() {
     '40-earnings': (() => const EarningsScreen(), true),
     '50-account': (() => const PartnerProfileScreen(), true),
     '51-support': (() => const SupportDisputesScreen(), true),
+    '52-notifications': (() => const PartnerNotificationsScreen(), true),
+    '53-bank-account': (() => const Scaffold(body: SafeArea(child: BankAccountSheet())), true),
   };
   for (final e in screens.entries) {
     testWidgets(e.key, (tester) async {

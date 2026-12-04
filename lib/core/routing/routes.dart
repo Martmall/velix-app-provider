@@ -23,5 +23,6 @@ class AppRoutes {
   static const String earnings = '/partner/earnings';
   static const String supportDisputes = '/partner/disputes';
   static const String partnerProfile = '/partner/profile';
+  static const String partnerNotifications = '/partner/notifications';
   static const String devPreview = '/dev-preview';
 }

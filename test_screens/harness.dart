@@ -238,12 +238,20 @@ class FakePayments implements IPaymentRepository {
   @override
   Future<List<WalletTransactionModel>> getWalletTransactions() async => payouts;
   @override
+  Future<List<Bank>> listBanks() async => const [Bank(code: '044', name: 'Access Bank'), Bank(code: '058', name: 'Guaranty Trust Bank')];
+  @override
+  Future<BankDetails> resolveBankAccount({required String bankCode, required String accountNumber}) async =>
+      BankDetails(bankName: 'Access Bank', bankCode: bankCode, accountNumber: accountNumber, accountName: 'LEKKI PRESTIGE MOTORS LTD');
+  @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('FakePayments.${invocation.memberName}');
 }
 
 class FakeSupport implements ISupportRepository {
   @override
-  Future<List<NotificationModel>> getNotifications() async => [];
+  Future<List<NotificationModel>> getNotifications() async => [
+        NotificationModel(id: 'pn1', recipientId: 'u_partner', title: 'New booking request', message: 'Chidi Eze wants your Lexus RX 350 for 2 days. Answer within 2 hours.', timestamp: DateTime.now().subtract(const Duration(minutes: 6)), bookingId: 'cmwq1aa0001'),
+        NotificationModel(id: 'pn2', recipientId: 'u_partner', title: 'Payout sent', message: "We've sent ₦240,000 to GTBank ••6789 (ref GTB-001).", timestamp: DateTime.now().subtract(const Duration(days: 3)), isRead: true),
+      ];
   @override
   Future<List<DisputeModel>> getMyDisputes() async => [];
   @override

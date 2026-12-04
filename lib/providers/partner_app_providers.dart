@@ -230,3 +230,13 @@ final partnerWalletProvider = FutureProvider<List<WalletTransactionModel>>((ref)
   if (!auth.isAuthenticated) return <WalletTransactionModel>[];
   return ref.watch(paymentRepoProvider).getWalletTransactions();
 });
+
+/// Banks payouts can go to (the server's Flutterwave list).
+final banksProvider = FutureProvider<List<Bank>>((ref) => ref.watch(paymentRepoProvider).listBanks());
+
+/// The partner's notifications (requests, payments, payouts...).
+final partnerNotificationsProvider = FutureProvider<List<NotificationModel>>((ref) async {
+  final auth = ref.watch(partnerAuthProvider);
+  if (!auth.isAuthenticated) return <NotificationModel>[];
+  return ref.watch(supportRepoProvider).getNotifications();
+});
