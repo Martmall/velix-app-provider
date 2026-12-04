@@ -18,6 +18,7 @@ import '../../features/finance/earnings_screen.dart';
 import '../../features/finance/support_disputes_screen.dart';
 import 'package:velix_core/velix_core.dart';
 import '../../features/profile/partner_profile_screen.dart';
+import '../../features/profile/partner_notifications_screen.dart';
 import '../../features/dev_preview_screen.dart';
 import 'app_shell.dart';
 import 'routes.dart';
@@ -80,5 +81,6 @@ GoRouter createPartnerAppRouter({String initialLocation = AppRoutes.launch}) => 
     
     GoRoute(path: AppRoutes.supportDisputes, builder: (context, state) => const SupportDisputesScreen()),
     GoRoute(path: AppRoutes.partnerProfile, builder: (context, state) => const PartnerProfileScreen()),
+    GoRoute(path: AppRoutes.partnerNotifications, builder: (context, state) => const PartnerNotificationsScreen()),
   ],
 );

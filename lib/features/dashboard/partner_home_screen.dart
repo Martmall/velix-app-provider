@@ -20,8 +20,7 @@ class PartnerHomeScreen extends ConsumerWidget {
     final bookings = bookingsAsync.valueOrNull ?? const <BookingModel>[];
     final fleet = ref.watch(partnerFleetProvider).valueOrNull ?? const <CarModel>[];
     final balance = ref.watch(partnerBalanceProvider).valueOrNull;
-    final text = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final unread = (ref.watch(partnerNotificationsProvider).valueOrNull ?? const <NotificationModel>[]).where((n) => !n.isRead).length;
     final now = DateTime.now();
 
     final requests = bookings.where((b) => b.status == BookingStatus.awaitingPartner).toList()
@@ -35,10 +34,11 @@ class PartnerHomeScreen extends ConsumerWidget {
     final business = (user?.businessName?.trim().isNotEmpty ?? false) ? user!.businessName! : (user?.fullName ?? 'Partner');
 
     return Scaffold(
-      body: SafeArea(
-        bottom: false,
+      // No SafeArea on top: the header plate runs under the status bar and pads itself.
+      body: SizedBox.expand(
         child: RefreshIndicator(
           onRefresh: () async {
+            ref.invalidate(partnerNotificationsProvider);
             ref.invalidate(partnerBookingsProvider);
             ref.invalidate(partnerFleetProvider);
             ref.invalidate(partnerBalanceProvider);
@@ -46,36 +46,14 @@ class PartnerHomeScreen extends ConsumerWidget {
           child: ListView(
             padding: const EdgeInsets.only(bottom: 24),
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(shortDate(now), style: text.labelMedium!.copyWith(color: scheme.onSurfaceVariant)),
-                          const SizedBox(height: 2),
-                          Text(business, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.headlineSmall),
-                        ],
-                      ),
-                    ),
-                    Semantics(
-                      button: true,
-                      label: 'Account',
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: () => context.push(AppRoutes.partnerProfile),
-                        child: Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: VelixAvatar(name: user?.fullName ?? business, imageUrl: user?.avatarUrl, size: 44),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+              _HeaderPlate(
+                business: business,
+                ownerName: user?.fullName ?? business,
+                avatarUrl: user?.avatarUrl,
+                unread: unread,
+                balance: balance?.balance,
+                payoutTo: (user?.accountNumber ?? '').isEmpty ? null : '${user!.bankName ?? 'your bank'} ${maskedAccount(user.accountNumber)}',
               ),
-
               if (requests.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 InkWell(
@@ -126,35 +104,6 @@ class PartnerHomeScreen extends ConsumerWidget {
               ),
 
               VelixSection(
-                title: 'Your balance',
-                action: 'Earnings',
-                onAction: () => context.go(AppRoutes.earnings),
-                padChild: false,
-                child: VelixGroup(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          balance == null
-                              ? const VelixSkeleton(height: 32, width: 140)
-                              : VelixNum(formatNaira(balance.balance), style: text.headlineMedium, weight: FontWeight.w700),
-                          const SizedBox(height: 6),
-                          Text(
-                            (user?.accountNumber ?? '').isEmpty
-                                ? 'Add your bank account to get paid.'
-                                : 'Paid out by Velix to ${user!.bankName ?? 'your bank'} ${maskedAccount(user.accountNumber)}.',
-                            style: text.bodySmall!.copyWith(color: scheme.onSurfaceVariant),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              VelixSection(
                 title: 'Your cars',
                 action: 'Manage',
                 onAction: () => context.go(AppRoutes.myVehicles),
@@ -174,6 +123,117 @@ class PartnerHomeScreen extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The top of Home: who you are, your notifications, and your balance on the dark "held" plate
+/// (DESIGN.md vault: stays dark in night mode too).
+class _HeaderPlate extends StatelessWidget {
+  const _HeaderPlate({
+    required this.business,
+    required this.ownerName,
+    required this.avatarUrl,
+    required this.unread,
+    required this.balance,
+    required this.payoutTo,
+  });
+
+  final String business;
+  final String ownerName;
+  final String? avatarUrl;
+  final int unread;
+  final double? balance;
+  final String? payoutTo;
+
+  String _greeting() {
+    final h = DateTime.now().hour;
+    return h < 12 ? 'Good morning' : (h < 17 ? 'Good afternoon' : 'Good evening');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = VelixColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final first = ownerName.trim().split(RegExp(r'\s+')).first;
+    return Container(
+      padding: EdgeInsets.fromLTRB(16, MediaQuery.paddingOf(context).top + 12, 12, 20),
+      decoration: BoxDecoration(
+        color: v.vault,
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => context.push(AppRoutes.partnerProfile),
+                child: VelixAvatar(name: ownerName, imageUrl: avatarUrl, size: 48),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${_greeting()}, $first', style: text.bodySmall!.copyWith(color: v.onVaultMuted)),
+                    Text(business, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleLarge!.copyWith(color: v.onVault, fontWeight: FontWeight.w800)),
+                  ],
+                ),
+              ),
+              VelixBellButton(unread: unread, onPhoto: true, onPressed: () => context.push(AppRoutes.partnerNotifications)),
+            ],
+          ),
+          const SizedBox(height: 24),
+          Text('Your balance', style: text.labelMedium!.copyWith(color: v.onVaultMuted)),
+          const SizedBox(height: 4),
+          balance == null
+              ? Container(height: 40, width: 170, decoration: BoxDecoration(color: v.onVault.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)))
+              : VelixNum(formatNaira(balance!), style: text.displaySmall!.copyWith(color: v.onVault), weight: FontWeight.w700),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Icon(payoutTo == null ? Icons.info_outline_rounded : Icons.account_balance_outlined, size: 15, color: v.tertiaryOnVault),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  payoutTo == null ? 'Add your bank account to get paid' : 'Paid out to $payoutTo',
+                  style: text.bodySmall!.copyWith(color: v.onVaultMuted),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  onPressed: () => context.go(AppRoutes.earnings),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: VelixPalette.paper,
+                    foregroundColor: VelixPalette.ink,
+                    minimumSize: const Size(0, 44),
+                  ),
+                  child: const Text('Withdraw'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => context.go(AppRoutes.earnings),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: v.onVault,
+                    side: BorderSide(color: v.onVault.withValues(alpha: 0.4)),
+                    minimumSize: const Size(0, 44),
+                  ),
+                  child: const Text('Payouts'),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

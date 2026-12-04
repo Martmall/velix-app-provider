@@ -1,246 +1,254 @@
+// The payout account: the partner picks their bank and types the 10-digit account number; the
+// bank's own name for the account appears, and only then can it be saved. The server checks it
+// again on save (velix-web finance.service.ts updateBankDetails), so payouts can't go to a
+// mistyped or made-up account.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:velix_core/velix_core.dart';
+
 import '../../providers/partner_app_providers.dart';
 
 class BankAccountSheet extends ConsumerStatefulWidget {
   const BankAccountSheet({super.key});
 
-  static Future<void> show(BuildContext context) {
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => const BankAccountSheet(),
-    );
-  }
+  static Future<void> show(BuildContext context) => showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (_) => const BankAccountSheet(),
+      );
 
   @override
   ConsumerState<BankAccountSheet> createState() => _BankAccountSheetState();
 }
 
 class _BankAccountSheetState extends ConsumerState<BankAccountSheet> {
-  final _formKey = GlobalKey<FormState>();
-  String _selectedBank = 'First Bank of Nigeria';
-  late TextEditingController _accountNumberController;
-  
-  late final TextEditingController _accountNameController;
-  bool _isSaving = false;
-
-  // Bank -> CBN/NIBSS bank code, as Flutterwave's transfer API expects. Confirm against
-  // Flutterwave's GET /banks/NG before relying on payouts for a new bank.
-  static const Map<String, String> _bankCodes = {
-    'First Bank of Nigeria': '011',
-    'Guaranty Trust Bank (GTBank)': '058',
-    'Access Bank': '044',
-    'Zenith Bank': '057',
-    'United Bank for Africa (UBA)': '033',
-    'Kuda Microfinance Bank': '50211',
-    'OPay Digital Services': '999992',
-    'Moniepoint MFB': '50515',
-    'Providus Bank': '101',
-    'Stanbic IBTC Bank': '221',
-    'Sterling Bank': '232',
-    'Fidelity Bank': '070',
-    'First City Monument Bank (FCMB)': '214',
-    'Wema Bank (ALAT)': '035',
-  };
-  List<String> get _banks => _bankCodes.keys.toList();
-
-  @override
-  void initState() {
-    super.initState();
-    final user = ref.read(partnerAuthProvider).user;
-    final savedBank = user?.bankName;
-    _selectedBank = savedBank != null && _bankCodes.containsKey(savedBank) ? savedBank : _banks.first;
-    _accountNumberController = TextEditingController(text: user?.accountNumber ?? '');
-    _accountNameController = TextEditingController(text: user?.accountName ?? '');
-  }
+  Bank? _bank;
+  final _number = TextEditingController();
+  BankDetails? _confirmed;
+  String? _problem;
+  bool _checking = false;
+  bool _saving = false;
+  int _lookup = 0;
 
   @override
   void dispose() {
-    _accountNumberController.dispose();
-    _accountNameController.dispose();
+    _number.dispose();
     super.dispose();
   }
 
-  /// Saves the payout account on the server (PATCH /provider/bank-details). There is no
-  /// account-name lookup (NIBSS name enquiry) in the backend, so the holder name is typed in.
-  Future<void> _saveBankAccount() async {
-    if (!_formKey.currentState!.validate()) return;
-    setState(() => _isSaving = true);
+  Future<void> _pickBank(List<Bank> banks) async {
+    final picked = await showModalBottomSheet<Bank>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _BankPicker(banks: banks),
+    );
+    if (picked != null && mounted) {
+      setState(() => _bank = picked);
+      _check();
+    }
+  }
+
+  /// Looks the name up once a bank is chosen and all 10 digits are in.
+  Future<void> _check() async {
+    final bank = _bank;
+    final number = _number.text.trim();
+    setState(() {
+      _confirmed = null;
+      _problem = null;
+    });
+    if (bank == null || number.length != 10) return;
+    final ticket = ++_lookup;
+    setState(() => _checking = true);
+    try {
+      final details = await ref.read(paymentRepoProvider).resolveBankAccount(bankCode: bank.code, accountNumber: number);
+      if (!mounted || ticket != _lookup) return;
+      setState(() => _confirmed = details);
+    } catch (e) {
+      if (!mounted || ticket != _lookup) return;
+      setState(() => _problem = ApiClient.parseErrorMessage(e));
+    } finally {
+      if (mounted && ticket == _lookup) setState(() => _checking = false);
+    }
+  }
+
+  Future<void> _save() async {
+    final d = _confirmed;
+    if (d == null) return;
+    setState(() => _saving = true);
     final ok = await ref.read(partnerAuthProvider.notifier).updateBankDetails(
-          bankName: _selectedBank,
-          bankCode: _bankCodes[_selectedBank]!,
-          accountNumber: _accountNumberController.text.trim(),
-          accountName: _accountNameController.text.trim(),
+          bankName: d.bankName,
+          bankCode: d.bankCode,
+          accountNumber: d.accountNumber,
+          accountName: d.accountName,
         );
     if (!mounted) return;
-    setState(() => _isSaving = false);
+    setState(() => _saving = false);
     if (ok) {
       Navigator.pop(context);
-      VelixToast.showSuccess(context, 'Payout account saved: $_selectedBank');
+      VelixToast.showSuccess(context, 'Payout account confirmed and saved.');
     } else {
-      VelixToast.showError(context, ref.read(partnerAuthProvider).error ?? 'Could not save the bank account.');
+      VelixToast.showError(context, ref.read(partnerAuthProvider).error ?? "Couldn't save the account.");
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardBg = isDark ? VelixPalette.nightPaper : VelixPalette.paper;
-    final titleColor = isDark ? VelixPalette.paper : VelixPalette.ink;
-    final borderColor = isDark ? VelixPalette.nightLine : VelixPalette.line;
-    final inputBg = isDark ? VelixPalette.nightStone3 : VelixPalette.stone;
+    final banks = ref.watch(banksProvider);
+    final user = ref.watch(partnerAuthProvider).user;
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final v = VelixColors.of(context);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      padding: EdgeInsets.only(
-        left: 24,
-        right: 24,
-        top: 20,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
-      child: SafeArea(
-        child: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 44,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: isDark ? VelixPalette.nightLineStrong : VelixPalette.line,
-                      borderRadius: BorderRadius.circular(2),
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(context).bottom + MediaQuery.paddingOf(context).bottom),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Payout account', style: text.titleLarge),
+            const SizedBox(height: 4),
+            Text(
+              (user?.accountNumber ?? '').isEmpty
+                  ? 'Where Velix sends your money. The bank confirms the account name before it is saved.'
+                  : 'Now: ${user!.bankName ?? 'Bank'} ••${user.accountNumber!.substring(user.accountNumber!.length - 4)} (${user.accountName ?? ''}).',
+              style: text.bodySmall!.copyWith(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 16),
+            Text('Bank', style: text.labelMedium!.copyWith(color: scheme.onSurfaceVariant)),
+            const SizedBox(height: 6),
+            banks.when(
+              loading: () => const VelixSkeleton(height: 52),
+              error: (e, _) => VelixBanner(
+                tone: BannerTone.alert,
+                icon: Icons.error_outline_rounded,
+                title: "Couldn't load the banks",
+                body: ApiClient.parseErrorMessage(e),
+                trailing: VelixButton.quiet('Retry', onPressed: () => ref.invalidate(banksProvider)),
+              ),
+              data: (list) => Material(
+                color: scheme.surfaceContainerLowest,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(VelixRadius.control), side: BorderSide(color: scheme.outlineVariant)),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(VelixRadius.control),
+                  onTap: () => _pickBank(list),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+                    child: Row(
+                      children: [
+                        Icon(Icons.account_balance_outlined, size: 20, color: scheme.onSurfaceVariant),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            _bank?.name ?? 'Choose your bank',
+                            style: text.titleSmall!.copyWith(fontSize: 15, color: _bank == null ? scheme.onSurfaceVariant : scheme.onSurface),
+                          ),
+                        ),
+                        Icon(Icons.expand_more_rounded, color: scheme.onSurfaceVariant),
+                      ],
                     ),
                   ),
                 ),
-                const SizedBox(height: 18),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              ),
+            ),
+            const SizedBox(height: 16),
+            VelixField(
+              label: 'Account number',
+              controller: _number,
+              keyboardType: TextInputType.number,
+              hint: '10 digits',
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
+              onChanged: (_) => _check(),
+            ),
+            const SizedBox(height: 16),
+            if (_checking)
+              Row(
+                children: [
+                  const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  const SizedBox(width: 12),
+                  Text('Checking with the bank…', style: text.bodyMedium!.copyWith(color: scheme.onSurfaceVariant)),
+                ],
+              )
+            else if (_confirmed != null)
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(color: v.successContainer, borderRadius: BorderRadius.circular(VelixRadius.control)),
+                child: Row(
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: VelixPalette.goSoft,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(Icons.account_balance, color: VelixPalette.go, size: 20),
-                        ),
-                        const SizedBox(width: 12),
-                        Text(
-                          'Bank Account Setup',
-                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: titleColor),
-                        ),
-                      ],
-                    ),
-                    IconButton(
-                      icon: Icon(Icons.close, size: 20, color: isDark ? Colors.white70 : VelixPalette.muted),
-                      onPressed: () => Navigator.pop(context),
+                    Icon(Icons.verified_rounded, color: v.onSuccessContainer),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_confirmed!.accountName, style: text.titleSmall!.copyWith(fontSize: 15, color: v.onSuccessContainer)),
+                          Text('Name confirmed by ${_confirmed!.bankName}', style: text.bodySmall!.copyWith(color: v.onSuccessContainer)),
+                        ],
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  'Add the bank account your withdrawals are paid into.',
-                  style: TextStyle(fontSize: 12, color: isDark ? VelixPalette.nightMuted : VelixPalette.muted),
-                ),
-                const SizedBox(height: 20),
-                // Bank Selector
-                Text('Select Bank', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: titleColor)),
-                const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  decoration: BoxDecoration(
-                    color: inputBg,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: borderColor),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _selectedBank,
-                      isExpanded: true,
-                      dropdownColor: cardBg,
-                      style: TextStyle(color: titleColor, fontSize: 14, fontWeight: FontWeight.w500),
-                      items: _banks.map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
-                      onChanged: (val) {
-                        if (val != null) setState(() => _selectedBank = val);
-                      },
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                // Account Number Input
-                Text('Account Number (10 digits)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: titleColor)),
-                const SizedBox(height: 6),
-                TextFormField(
-                  controller: _accountNumberController,
-                  keyboardType: TextInputType.number,
-                  maxLength: 10,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  style: TextStyle(color: titleColor, fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 1.2),
-                  decoration: InputDecoration(
-                    counterText: '',
-                    hintText: 'e.g. 0123456789',
-                    hintStyle: TextStyle(color: isDark ? VelixPalette.nightMuted : VelixPalette.lineStrong),
-                    filled: true,
-                    fillColor: inputBg,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: borderColor)),
-                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: borderColor)),
-                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: VelixPalette.copper, width: 1.5)),
-                  ),
-                  validator: (val) {
-                    if (val == null || val.trim().isEmpty) return 'Account number is required';
-                    if (val.trim().length != 10) return 'Must be exactly 10 digits';
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-                Text('Account Holder Name', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: titleColor)),
-                const SizedBox(height: 6),
-                TextFormField(
-                  controller: _accountNameController,
-                  textCapitalization: TextCapitalization.characters,
-                  decoration: InputDecoration(
-                    hintText: 'Exactly as on your bank account',
-                    filled: true,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
-                  validator: (val) => (val == null || val.trim().length < 3) ? 'Enter the account holder name' : null,
-                ),
-                const SizedBox(height: 24),
-                // Save Button
-                SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: ElevatedButton(
-                    onPressed: _isSaving ? null : _saveBankAccount,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: VelixPalette.copper,
-                      foregroundColor: VelixPalette.paper,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      elevation: 0,
-                    ),
-                    child: _isSaving
-                        ? const CircularProgressIndicator(color: VelixPalette.paper, strokeWidth: 2)
-                        : const Text('Save Bank Account', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-                  ),
-                ),
-              ],
+              )
+            else if (_problem != null)
+              VelixBanner(tone: BannerTone.alert, icon: Icons.error_outline_rounded, title: _problem!)
+            else
+              Text('The account name appears here once the bank confirms it.', style: text.bodySmall!.copyWith(color: scheme.onSurfaceVariant)),
+            const SizedBox(height: 8),
+            if (_confirmed != null)
+              Text(
+                'Is this your business or your name? Payouts go only to this account.',
+                style: text.bodySmall!.copyWith(color: scheme.onSurfaceVariant),
+              ),
+            const SizedBox(height: 16),
+            VelixButton('Save payout account', busy: _saving, onPressed: _confirmed == null ? null : _save),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BankPicker extends StatefulWidget {
+  const _BankPicker({required this.banks});
+
+  final List<Bank> banks;
+
+  @override
+  State<_BankPicker> createState() => _BankPickerState();
+}
+
+class _BankPickerState extends State<_BankPicker> {
+  String _q = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = widget.banks.where((b) => b.name.toLowerCase().contains(_q.toLowerCase())).toList();
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.75,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: TextField(
+              autofocus: true,
+              onChanged: (v) => setState(() => _q = v),
+              decoration: const InputDecoration(hintText: 'Search banks', prefixIcon: Icon(Icons.search_rounded, size: 20)),
             ),
           ),
-        ),
+          Expanded(
+            child: shown.isEmpty
+                ? const VelixStatePanel(icon: Icons.search_off_rounded, title: 'No bank by that name')
+                : ListView.builder(
+                    itemCount: shown.length,
+                    itemBuilder: (_, i) => ListTile(title: Text(shown[i].name), onTap: () => Navigator.pop(context, shown[i])),
+                  ),
+          ),
+        ],
       ),
     );
   }
