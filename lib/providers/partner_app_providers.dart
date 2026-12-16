@@ -8,6 +8,7 @@ final fleetRepoProvider = Provider<IFleetRepository>((ref) => RemoteFleetReposit
 final bookingRepoProvider = Provider<IBookingRepository>((ref) => RemoteBookingRepository());
 final paymentRepoProvider = Provider<IPaymentRepository>((ref) => RemotePaymentRepository());
 final supportRepoProvider = Provider<ISupportRepository>((ref) => RemoteSupportRepository());
+final pickupRepoProvider = Provider<IPickupRepository>((ref) => RemotePickupRepository());
 
 // Partner Auth State Notifier
 class PartnerAuthState {

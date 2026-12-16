@@ -90,7 +90,7 @@ class PartnerHomeScreen extends ConsumerWidget {
                               icon: Icons.key_outlined,
                               title: 'Pickup at ${clock(b.startDate)} · ${b.carName}',
                               subtitle: b.userName.isEmpty ? bookingReference(b.id) : '${b.userName} · ${bookingReference(b.id)}',
-                              trailing: VelixButton.quiet('Check in', onPressed: () => context.push(AppRoutes.verifyPickup1)),
+                              trailing: VelixButton.quiet('Start pickup', onPressed: () => context.push(AppRoutes.pickupFor(b.id), extra: b)),
                             ),
                           for (final b in returns)
                             VelixRow(

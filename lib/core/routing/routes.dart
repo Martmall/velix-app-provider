@@ -14,8 +14,8 @@ class AppRoutes {
   static const String myVehicles = '/partner/fleet';
   static const String addVehicle = '/partner/add-vehicle';
   static const String partnerBookings = '/partner/bookings';
-  static const String verifyPickup1 = '/partner/pickup-1';
-  static const String verifyPickup2 = '/partner/pickup-2';
+  static const String pickup = '/partner/pickup';
+  static String pickupFor(String bookingId) => '$pickup/$bookingId';
   static const String partnerTripUpdates = '/partner/trip-updates';
   static const String verifyReturn1 = '/partner/return-1';
   static const String verifyReturn2 = '/partner/return-2';

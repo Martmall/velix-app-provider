@@ -278,6 +278,8 @@ Future<void> shoot(
   ThemeMode mode = ThemeMode.light,
   Widget Function(Widget child)? wrap,
   int? tab,
+  List<Override> extra = const [],
+  Future<void> Function(WidgetTester tester)? interact,
 }) async {
   final problems = <String>[];
   final previous = FlutterError.onError;
@@ -307,7 +309,7 @@ Future<void> shoot(
   );
   await tester.runAsync(() async {
     await tester.pumpWidget(ProviderScope(
-      overrides: fakeOverrides(signedIn: signedIn),
+      overrides: [...fakeOverrides(signedIn: signedIn), ...extra],
       child: MaterialApp.router(
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
@@ -324,7 +326,14 @@ Future<void> shoot(
       await precacheImage((element.widget as Image).image, element, onError: (_, __) {});
     }
     await tester.pump(const Duration(milliseconds: 300));
+    if (interact != null) {
+      await interact(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+    }
   });
   final suffix = mode == ThemeMode.dark ? '-night' : '';
   await expectLater(find.byType(MaterialApp), matchesGoldenFile('shots/$shotSet/$name$suffix.png'));
+  // Stop screens that refresh on a timer.
+  await tester.pumpWidget(const SizedBox());
+  await tester.pump(const Duration(seconds: 6));
 }
