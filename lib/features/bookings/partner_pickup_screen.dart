@@ -22,7 +22,8 @@ final pickupCameraProvider = Provider<Future<String?> Function()>((ref) => () as
       return shot?.path;
     });
 
-/// The partner's side of the pickup handover (velix-web pickup.service.ts). The server checks
+/// The partner's side of the pickup handover (velix-web pickup.service.ts) and, with [isReturn],
+/// of the car return (return.service.ts): the same steps the other way round. The server checks
 /// every step; this screen walks the partner through them in order:
 ///   1. start: opens a pickup for the booking (allowed from a few hours before pickup time).
 ///   2. photos: one camera photo per angle the admin asks for, each uploaded as it's taken.
@@ -31,13 +32,21 @@ final pickupCameraProvider = Provider<Future<String?> Function()>((ref) => () as
 ///   5. code: the customer shows a 6-digit code; it is checked by the server, which then
 ///      hands the car over (booking CONFIRMED -> ACTIVE). Wrong codes count down to a lock.
 /// The partner can stop the pickup at any step before the handover, with a reason.
+///
+/// A return (booking ACTIVE) differs in: the customer agrees with the return statement or says
+/// what's wrong (a dispute opens) instead of signing; their code closes the rental (ACTIVE ->
+/// COMPLETED, earnings posted); and afterwards the partner clears the car, which its next pickup
+/// waits for.
 class PartnerPickupScreen extends ConsumerStatefulWidget {
   final String bookingId;
 
   /// Shown in the header while the pickup loads (e.g. the booking tapped in the list).
   final BookingModel? booking;
 
-  const PartnerPickupScreen({super.key, required this.bookingId, this.booking});
+  /// The car return instead of the pickup.
+  final bool isReturn;
+
+  const PartnerPickupScreen({super.key, required this.bookingId, this.booking, this.isReturn = false});
 
   @override
   ConsumerState<PartnerPickupScreen> createState() => _PartnerPickupScreenState();
@@ -60,9 +69,28 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
   final Map<String, TextEditingController> _problem = {};
 
   final _code = TextEditingController();
+  final _clearNotes = TextEditingController();
 
-  IPickupRepository get _repo => ref.read(pickupRepoProvider);
+  bool get _return => widget.isReturn;
+  String get _noun => _return ? 'return' : 'pickup';
+  String get _nounTitle => _return ? 'Return' : 'Pickup';
   PickupSession? get _session => _pickup?.session;
+
+  // The two repositories share these calls; the return adds clear().
+  IPickupRepository get _pickups => ref.read(pickupRepoProvider);
+  IReturnRepository get _returns => ref.read(returnRepoProvider);
+  Future<BookingPickup> _forBooking(String id) => _return ? _returns.forBooking(id) : _pickups.forBooking(id);
+  Future<PickupSession> _openCall(String id) => _return ? _returns.open(id) : _pickups.open(id);
+  Future<PickupSession> _upload(String id, {required String angle, required String path, required DateTime capturedAt}) => _return
+      ? _returns.uploadPhoto(id, angle: angle, path: path, capturedAt: capturedAt)
+      : _pickups.uploadPhoto(id, angle: angle, path: path, capturedAt: capturedAt);
+  Future<PickupSession> _inspect(String id,
+          {required int odometerKm, required int fuelEighths, required Map<String, ChecklistAnswer> checklist, String? conditionNotes}) =>
+      _return
+          ? _returns.saveInspection(id, odometerKm: odometerKm, fuelEighths: fuelEighths, checklist: checklist, conditionNotes: conditionNotes)
+          : _pickups.saveInspection(id, odometerKm: odometerKm, fuelEighths: fuelEighths, checklist: checklist, conditionNotes: conditionNotes);
+  Future<PickupSession> _completeCall(String id, String code) => _return ? _returns.complete(id, code) : _pickups.complete(id, code);
+  Future<PickupSession> _cancelCall(String id, String why) => _return ? _returns.cancel(id, why) : _pickups.cancel(id, why);
 
   @override
   void initState() {
@@ -81,6 +109,7 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
     _odometer.dispose();
     _notes.dispose();
     _code.dispose();
+    _clearNotes.dispose();
     for (final c in _problem.values) {
       c.dispose();
     }
@@ -99,12 +128,13 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
     if (s?.status == PickupStatus.completed) {
       _poll?.cancel();
       ref.invalidate(partnerBookingsProvider);
+      if (_return) ref.invalidate(unclearedReturnsProvider);
     }
   }
 
   Future<void> _load({bool quiet = false}) async {
     try {
-      final pickup = await _repo.forBooking(widget.bookingId);
+      final pickup = await _forBooking(widget.bookingId);
       if (!mounted) return;
       setState(() {
         _pickup = pickup;
@@ -133,7 +163,7 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
     }
   }
 
-  Future<void> _open() => _run(() => _repo.open(widget.bookingId));
+  Future<void> _open() => _run(() => _openCall(widget.bookingId));
 
   Future<void> _takePhoto(PickupSession s, String angle) async {
     final path = await ref.read(pickupCameraProvider)();
@@ -142,7 +172,7 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
     final takenAt = DateTime.now();
     setState(() => _uploading = angle);
     try {
-      final next = await _repo.uploadPhoto(s.id, angle: angle, path: path, capturedAt: takenAt);
+      final next = await _upload(s.id, angle: angle, path: path, capturedAt: takenAt);
       if (mounted) _show(next);
     } catch (e) {
       if (mounted) VelixToast.showError(context, ApiClient.parseErrorMessage(e));
@@ -152,7 +182,11 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
   }
 
   String? _inspectionProblem(PickupSession s) {
-    if (int.tryParse(_odometer.text.replaceAll(',', '').trim()) == null) return 'Enter the mileage on the dashboard.';
+    final km = int.tryParse(_odometer.text.replaceAll(',', '').trim());
+    if (km == null) return 'Enter the mileage on the dashboard.';
+    if (_return && s.pickupOdometerKm != null && km < s.pickupOdometerKm!) {
+      return 'The mileage can\'t be lower than at pickup (${_thousands(s.pickupOdometerKm!)} km).';
+    }
     if (_fuel == null) return 'Choose the fuel level.';
     for (final item in s.checklistItems) {
       if (_ok[item.key] == false && (_problem[item.key]?.text.trim() ?? '').isEmpty) {
@@ -173,14 +207,14 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
         item.key: ChecklistAnswer(ok: _ok[item.key] ?? true, note: _problem[item.key]?.text),
     };
     await _run(
-      () => _repo.saveInspection(
+      () => _inspect(
         s.id,
         odometerKm: int.parse(_odometer.text.replaceAll(',', '').trim()),
         fuelEighths: _fuel!,
         checklist: checklist,
         conditionNotes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
       ),
-      done: 'Inspection saved. The customer can now sign.',
+      done: _return ? 'Inspection saved. The customer can now confirm.' : 'Inspection saved. The customer can now sign.',
     );
   }
 
@@ -188,7 +222,7 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
     if (code.length != 6 || _busy) return;
     setState(() => _busy = true);
     try {
-      final next = await _repo.complete(s.id, code);
+      final next = await _completeCall(s.id, code);
       if (!mounted) return;
       _show(next);
       HapticFeedback.mediumImpact();
@@ -207,7 +241,7 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Stop this pickup?'),
+        title: Text('Stop this $_noun?'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -218,7 +252,10 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
               controller: reason,
               autofocus: true,
               maxLength: 200,
-              decoration: const InputDecoration(labelText: 'Why?', hintText: 'e.g. Customer didn\'t bring their licence'),
+              decoration: InputDecoration(
+                labelText: 'Why?',
+                hintText: _return ? 'e.g. Customer is keeping the car another hour' : 'e.g. Customer didn\'t bring their licence',
+              ),
             ),
           ],
         ),
@@ -227,7 +264,7 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: TextButton.styleFrom(foregroundColor: Theme.of(ctx).colorScheme.error),
-            child: const Text('Stop pickup'),
+            child: Text('Stop $_noun'),
           ),
         ],
       ),
@@ -236,10 +273,16 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
     reason.dispose();
     if (ok != true || !mounted) return;
     if (why.length < 3) {
-      VelixToast.showError(context, 'Say why you are stopping the pickup.');
+      VelixToast.showError(context, 'Say why you are stopping the $_noun.');
       return;
     }
-    await _run(() => _repo.cancel(s.id, why), done: 'Pickup stopped.');
+    await _run(() => _cancelCall(s.id, why), done: '$_nounTitle stopped.');
+  }
+
+  Future<void> _clear(PickupSession s) async {
+    final notes = _clearNotes.text.trim();
+    await _run(() => _returns.clear(s.id, notes: notes.isEmpty ? null : notes), done: 'Car cleared. It can go out again.');
+    ref.invalidate(unclearedReturnsProvider);
   }
 
   void _back() {
@@ -263,7 +306,7 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
       appBar: AppBar(
         backgroundColor: scheme.surface,
         leading: IconButton(icon: const Icon(Icons.arrow_back), tooltip: 'Back', onPressed: _back),
-        title: Text(b == null ? 'Pickup' : 'Pickup · ${bookingReference(b.id)}'),
+        title: Text(b == null ? _nounTitle : '$_nounTitle · ${bookingReference(b.id)}'),
         actions: [
           if (_live(s))
             TextButton(
@@ -291,9 +334,12 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
   Widget? _dock(PickupSession? s) {
     if (!_live(s)) {
       if (s?.status == PickupStatus.completed) {
+        if (_return && !s!.cleared) {
+          return VelixDockButton(label: 'Clear the car', busy: _busy, onPressed: () => _clear(s));
+        }
         return VelixDockButton(label: 'Done', onPressed: () => context.go(AppRoutes.partnerBookings));
       }
-      return VelixDockButton(label: 'Start pickup', busy: _busy, onPressed: _pickup!.canOpen ? _open : null);
+      return VelixDockButton(label: 'Start $_noun', busy: _busy, onPressed: _pickup!.canOpen ? _open : null);
     }
     if (s!.status == PickupStatus.open && s.allPhotosTaken) {
       return VelixDockButton(label: 'Save inspection', busy: _busy, onPressed: () => _saveInspection(s));
@@ -312,8 +358,17 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
           VelixBanner(
             tone: BannerTone.neutral,
             icon: Icons.restart_alt,
-            title: 'Pickup stopped',
+            title: '$_nounTitle stopped',
             body: s!.cancelReason == null ? 'Start again when you are both ready.' : '"${s.cancelReason}". Start again when you are both ready.',
+          )
+        else if (_return)
+          VelixBanner(
+            tone: _pickup!.canOpen ? BannerTone.success : BannerTone.neutral,
+            icon: Icons.assignment_return_outlined,
+            title: _pickup!.canOpen ? 'Ready when $who brings the car back' : 'This car isn\'t out on a trip',
+            body: _pickup!.canOpen
+                ? 'You\'ll photograph the car and note mileage, fuel and condition. $who sees what changed since pickup, confirms, and shows you a code.'
+                : 'A return can start once the car has been picked up.',
           )
         else
           VelixBanner(
@@ -325,7 +380,7 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
                 : 'You can start the pickup closer to the pickup time.',
           ),
         gap,
-        const PickupProgress(session: null, forCustomer: false),
+        PickupProgress(session: null, forCustomer: false, isReturn: _return),
       ];
     }
 
@@ -359,24 +414,39 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
           VelixBanner(
             tone: BannerTone.warning,
             icon: Icons.hourglass_top_rounded,
-            title: 'Waiting for $who to sign',
-            body: 'They are checking the photos and your inspection in their app. This page updates by itself.',
+            title: _return ? 'Waiting for $who to confirm' : 'Waiting for $who to sign',
+            body: _return
+                ? 'They are checking what changed since pickup in their app. This page updates by itself.'
+                : 'They are checking the photos and your inspection in their app. This page updates by itself.',
           ),
           gap,
           PickupProgress(session: s, forCustomer: false),
           gap,
-          _section('Your inspection'),
-          PickupInspectionSummary(session: s),
+          if (_return) ...[
+            _section('Since pickup'),
+            ReturnComparisonCard(session: s),
+          ] else ...[
+            _section('Your inspection'),
+            PickupInspectionSummary(session: s),
+          ],
         ];
       case PickupStatus.signed:
         final locked = s.codeLockedUntil != null && s.codeLockedUntil!.isAfter(DateTime.now());
         return [
-          VelixBanner(
-            tone: BannerTone.success,
-            icon: Icons.draw_outlined,
-            title: '${s.signedName ?? 'The customer'} has signed',
-            body: 'Ask them to show the pickup code in their app, and type it in.',
-          ),
+          if (_return && s.acknowledgement?.agreed == false)
+            VelixBanner(
+              tone: BannerTone.warning,
+              icon: Icons.gavel_outlined,
+              title: '${s.signedName ?? 'The customer'} disagreed',
+              body: '${s.acknowledgement?.note == null ? '' : 'They said: "${s.acknowledgement!.note}" '}Velix will review it. Ask for their return code to finish the return.',
+            )
+          else
+            VelixBanner(
+              tone: BannerTone.success,
+              icon: _return ? Icons.check_circle_outline : Icons.draw_outlined,
+              title: '${s.signedName ?? 'The customer'} has ${_return ? 'confirmed' : 'signed'}',
+              body: 'Ask them to show the $_noun code in their app, and type it in.',
+            ),
           gap,
           if (locked)
             Countdown(
@@ -390,7 +460,7 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
               ),
             )
           else ...[
-            _section('Pickup code'),
+            _section('$_nounTitle code'),
             _padded(VelixCodeField(controller: _code, onCompleted: (c) => _complete(s, c))),
             const SizedBox(height: 8),
             _padded(Text(
@@ -398,6 +468,39 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
               style: Theme.of(context).textTheme.bodySmall!.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
             )),
           ],
+          gap,
+          PickupProgress(session: s, forCustomer: false),
+        ];
+      case PickupStatus.completed when _return:
+        return [
+          if (s.cleared)
+            const VelixBanner(
+              tone: BannerTone.success,
+              icon: Icons.verified_outlined,
+              title: 'Car cleared',
+              body: 'The rental is complete and the car can go out on its next booking.',
+            )
+          else
+            const VelixBanner(
+              tone: BannerTone.warning,
+              icon: Icons.cleaning_services_outlined,
+              title: 'Car returned. Clear it when it\'s ready',
+              body: 'The rental is complete. Check the car over, clean and refuel it, then clear it. Its next pickup waits until you do.',
+            ),
+          gap,
+          if (!s.cleared) ...[
+            _padded(VelixField(
+              label: 'Clearance notes (optional)',
+              hint: 'e.g. Washed, refuelled, tyre replaced',
+              controller: _clearNotes,
+              maxLines: 2,
+              maxLength: 1000,
+              enabled: !_busy,
+            )),
+            gap,
+          ],
+          _section('Since pickup'),
+          ReturnComparisonCard(session: s),
           gap,
           PickupProgress(session: s, forCustomer: false),
         ];
@@ -428,6 +531,7 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
       _padded(VelixField(
         label: 'Mileage (km)',
         controller: _odometer,
+        helper: _return && s.pickupOdometerKm != null ? 'At pickup: ${_thousands(s.pickupOdometerKm!)} km' : null,
         keyboardType: TextInputType.number,
         inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
         enabled: !_busy,
@@ -495,3 +599,5 @@ class _PartnerPickupScreenState extends ConsumerState<PartnerPickupScreen> {
         child: Text(title, style: Theme.of(context).textTheme.titleMedium),
       );
 }
+
+String _thousands(int n) => n.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},');

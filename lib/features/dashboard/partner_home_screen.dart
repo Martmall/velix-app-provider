@@ -1,5 +1,6 @@
-// Home: what needs the partner now (requests to answer, today's pickups and returns), their
-// balance and where it's paid, and their cars at a glance. Account opens from the avatar.
+// Home: what needs the partner now (requests to answer, today's pickups and returns, returned
+// cars to clear), their balance and where it's paid, and their cars at a glance. Account opens
+// from the avatar.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -20,6 +21,7 @@ class PartnerHomeScreen extends ConsumerWidget {
     final bookings = bookingsAsync.valueOrNull ?? const <BookingModel>[];
     final fleet = ref.watch(partnerFleetProvider).valueOrNull ?? const <CarModel>[];
     final balance = ref.watch(partnerBalanceProvider).valueOrNull;
+    final toClear = ref.watch(unclearedReturnsProvider).valueOrNull ?? const <UnclearedReturn>[];
     final unread = (ref.watch(partnerNotificationsProvider).valueOrNull ?? const <NotificationModel>[]).where((n) => !n.isRead).length;
     final now = DateTime.now();
 
@@ -42,6 +44,7 @@ class PartnerHomeScreen extends ConsumerWidget {
             ref.invalidate(partnerBookingsProvider);
             ref.invalidate(partnerFleetProvider);
             ref.invalidate(partnerBalanceProvider);
+            ref.invalidate(unclearedReturnsProvider);
           },
           child: ListView(
             padding: const EdgeInsets.only(bottom: 24),
@@ -97,11 +100,31 @@ class PartnerHomeScreen extends ConsumerWidget {
                               icon: Icons.assignment_return_outlined,
                               title: 'Return at ${clock(b.endDate)} · ${b.carName}',
                               subtitle: b.userName.isEmpty ? bookingReference(b.id) : '${b.userName} · ${bookingReference(b.id)}',
-                              trailing: VelixButton.quiet('Check back', onPressed: () => context.push(AppRoutes.verifyReturn1)),
+                              trailing: VelixButton.quiet('Start return', onPressed: () => context.push(AppRoutes.returnFor(b.id), extra: b)),
                             ),
                         ],
                       ),
               ),
+
+              if (toClear.isNotEmpty)
+                VelixSection(
+                  title: 'Cars to clear',
+                  padChild: false,
+                  child: VelixGroup(
+                    children: [
+                      for (final r in toClear)
+                        VelixRow(
+                          icon: r.disputed ? Icons.gavel_outlined : Icons.cleaning_services_outlined,
+                          title: r.vehicleName.isEmpty ? bookingReference(r.bookingId) : r.vehicleName,
+                          subtitle: [
+                            if ((r.plateNumber ?? '').isNotEmpty) r.plateNumber!,
+                            r.disputed ? 'Customer disagreed with the return' : 'Back from its trip',
+                          ].join(' · '),
+                          trailing: VelixButton.quiet('Clear', onPressed: () => context.push(AppRoutes.returnFor(r.bookingId))),
+                        ),
+                    ],
+                  ),
+                ),
 
               VelixSection(
                 title: 'Your cars',

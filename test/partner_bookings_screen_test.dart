@@ -62,7 +62,7 @@ Future<FakeRepo> pump(WidgetTester tester, List<BookingModel> bookings) async {
     initialLocation: AppRoutes.partnerBookings,
     routes: [
       GoRoute(path: AppRoutes.partnerBookings, builder: (_, __) => const PartnerBookingsScreen()),
-      for (final path in ['${AppRoutes.pickup}/:id', AppRoutes.verifyReturn2, AppRoutes.partnerTripUpdates, AppRoutes.partnerHome])
+      for (final path in ['${AppRoutes.pickup}/:id', '${AppRoutes.carReturn}/:id', AppRoutes.partnerTripUpdates, AppRoutes.partnerHome])
         GoRoute(path: path, builder: (_, __) => Scaffold(body: Text('route $path'))),
     ],
   );

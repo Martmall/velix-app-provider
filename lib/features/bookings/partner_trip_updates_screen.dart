@@ -153,7 +153,7 @@ class _PartnerTripUpdatesScreenState extends ConsumerState<PartnerTripUpdatesScr
                             children: [
                               Expanded(
                                 child: ElevatedButton(
-                                  onPressed: () => context.go(AppRoutes.verifyReturn1),
+                                  onPressed: () => context.push(AppRoutes.returnFor(trip.id), extra: trip),
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: VelixPalette.copper,
                                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
