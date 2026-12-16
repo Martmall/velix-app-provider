@@ -437,11 +437,11 @@ class _Actions extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              note(Icons.check_circle_outline, 'Paid and confirmed. Check the customer\'s booking number at pickup.'),
+              note(Icons.check_circle_outline, 'Paid and confirmed. At pickup you photograph the car, the customer signs and shows you a code.'),
               const SizedBox(height: 12),
               FilledButton(
                 // push, so Back returns to this list.
-                onPressed: () => context.push(AppRoutes.verifyPickup2, extra: b),
+                onPressed: () => context.push(AppRoutes.pickupFor(b.id), extra: b),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(48),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(VelixRadius.control)),

@@ -9,8 +9,7 @@ import '../../features/dashboard/partner_home_screen.dart';
 import '../../features/dashboard/my_vehicles_screen.dart';
 import '../../features/dashboard/add_vehicle_screen.dart';
 import '../../features/bookings/partner_bookings_screen.dart';
-import '../../features/bookings/verify_pickup1_screen.dart';
-import '../../features/bookings/verify_pickup2_screen.dart';
+import '../../features/bookings/partner_pickup_screen.dart';
 import '../../features/bookings/partner_trip_updates_screen.dart';
 import '../../features/bookings/verify_return1_screen.dart';
 import '../../features/bookings/verify_return2_screen.dart';
@@ -63,10 +62,10 @@ GoRouter createPartnerAppRouter({String initialLocation = AppRoutes.launch}) => 
       ),
     ),
     
-    GoRoute(path: AppRoutes.verifyPickup1, builder: (context, state) => const VerifyPickup1Screen()),
     GoRoute(
-      path: AppRoutes.verifyPickup2,
-      builder: (context, state) => VerifyPickup2Screen(
+      path: '${AppRoutes.pickup}/:id',
+      builder: (context, state) => PartnerPickupScreen(
+        bookingId: state.pathParameters['id']!,
         booking: state.extra is BookingModel ? state.extra as BookingModel : null,
       ),
     ),
