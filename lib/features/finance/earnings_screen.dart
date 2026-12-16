@@ -40,9 +40,11 @@ class EarningsScreen extends ConsumerWidget {
     final hasBank = (user?.accountNumber ?? '').isNotEmpty;
 
     return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: RefreshIndicator(
+      body: Column(
+        children: [
+          const VelixHeaderBand('Earnings'),
+          Expanded(
+            child: RefreshIndicator(
           onRefresh: () async {
             ref.invalidate(partnerBalanceProvider);
             ref.invalidate(partnerWalletProvider);
@@ -50,7 +52,7 @@ class EarningsScreen extends ConsumerWidget {
           child: ListView(
             padding: const EdgeInsets.only(bottom: 32),
             children: [
-              const VelixPageTitle('Earnings', padding: EdgeInsets.fromLTRB(16, 16, 16, 12)),
+              const SizedBox(height: 16),
               VelixGroup(
                 children: [
                   Padding(
@@ -134,6 +136,8 @@ class EarningsScreen extends ConsumerWidget {
             ],
           ),
         ),
+          ),
+        ],
       ),
     );
   }
