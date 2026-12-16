@@ -119,19 +119,16 @@ class _MyVehiclesScreenState extends ConsumerState<MyVehiclesScreen> {
 
     return Scaffold(
       body: SafeArea(
+        top: false,
         bottom: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
-              child: Row(
-                children: [
-                  Expanded(child: Text('Cars', style: text.headlineMedium)),
-                  VelixButton.quiet('Add a car', icon: Icons.add_rounded, onPressed: () => context.push(AppRoutes.addVehicle)),
-                ],
-              ),
+            VelixHeaderBand(
+              'Cars',
+              trailing: VelixButton.quiet('Add a car', icon: Icons.add_rounded, onPressed: () => context.push(AppRoutes.addVehicle)),
             ),
+            const SizedBox(height: 8),
             Expanded(
               child: fleet.when(
                 loading: () => const VelixListSkeleton(),

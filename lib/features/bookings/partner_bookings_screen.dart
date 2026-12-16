@@ -133,10 +133,11 @@ class _PartnerBookingsScreenState extends ConsumerState<PartnerBookingsScreen> {
     return Scaffold(
       backgroundColor: scheme.surface,
       body: SafeArea(
+        top: false,
         bottom: false,
         child: Column(
         children: [
-          const Align(alignment: Alignment.centerLeft, child: VelixPageTitle('Bookings', padding: EdgeInsets.fromLTRB(16, 16, 16, 8))),
+          const VelixHeaderBand('Bookings'),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: VelixSpacing.gutter, vertical: 12),
