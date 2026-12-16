@@ -48,8 +48,7 @@ class _DevPreviewScreenState extends State<DevPreviewScreen> {
         {'title': '11. Bookings / Rental Requests', 'route': AppRoutes.partnerBookings, 'icon': Icons.receipt_long},
         {'title': '12. Pickup (photos, inspection, code)', 'route': AppRoutes.pickupFor('preview'), 'icon': Icons.key},
         {'title': '14. Partner Trip Updates Feed', 'route': AppRoutes.partnerTripUpdates, 'icon': Icons.feed},
-        {'title': '15. Verify Return 1 (Active Rentals)', 'route': AppRoutes.verifyReturn1, 'icon': Icons.assignment_return},
-        {'title': '16. Verify Return 2 (Return Code Payout)', 'route': AppRoutes.verifyReturn2, 'icon': Icons.numbers},
+        {'title': '15. Return (photos, inspection, code, clear)', 'route': AppRoutes.returnFor('preview'), 'icon': Icons.assignment_return},
       ]
     },
     {

@@ -9,6 +9,7 @@ final bookingRepoProvider = Provider<IBookingRepository>((ref) => RemoteBookingR
 final paymentRepoProvider = Provider<IPaymentRepository>((ref) => RemotePaymentRepository());
 final supportRepoProvider = Provider<ISupportRepository>((ref) => RemoteSupportRepository());
 final pickupRepoProvider = Provider<IPickupRepository>((ref) => RemotePickupRepository());
+final returnRepoProvider = Provider<IReturnRepository>((ref) => RemoteReturnRepository());
 
 // Partner Auth State Notifier
 class PartnerAuthState {
@@ -211,6 +212,13 @@ final partnerFleetProvider = StreamProvider<List<CarModel>>((ref) {
 });
 
 // Bookings on the partner's vehicles, refreshed periodically (scoped server-side).
+/// Returned cars the partner hasn't cleared yet: each blocks that car's next pickup.
+final unclearedReturnsProvider = FutureProvider<List<UnclearedReturn>>((ref) async {
+  final auth = ref.watch(partnerAuthProvider);
+  if (!auth.isAuthenticated) return const [];
+  return ref.watch(returnRepoProvider).uncleared();
+});
+
 final partnerBookingsProvider = StreamProvider<List<BookingModel>>((ref) {
   final repo = ref.watch(bookingRepoProvider);
   final auth = ref.watch(partnerAuthProvider);

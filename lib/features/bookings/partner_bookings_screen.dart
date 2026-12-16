@@ -467,7 +467,8 @@ class _Actions extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: FilledButton(
-                  onPressed: () => context.push(AppRoutes.verifyReturn2, extra: b),
+                  // push, so Back returns to this list.
+                  onPressed: () => context.push(AppRoutes.returnFor(b.id), extra: b),
                   style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                   child: const Text('Start return'),
                 ),

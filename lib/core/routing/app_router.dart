@@ -11,8 +11,6 @@ import '../../features/dashboard/add_vehicle_screen.dart';
 import '../../features/bookings/partner_bookings_screen.dart';
 import '../../features/bookings/partner_pickup_screen.dart';
 import '../../features/bookings/partner_trip_updates_screen.dart';
-import '../../features/bookings/verify_return1_screen.dart';
-import '../../features/bookings/verify_return2_screen.dart';
 import '../../features/finance/earnings_screen.dart';
 import '../../features/finance/support_disputes_screen.dart';
 import 'package:velix_core/velix_core.dart';
@@ -69,14 +67,15 @@ GoRouter createPartnerAppRouter({String initialLocation = AppRoutes.launch}) => 
         booking: state.extra is BookingModel ? state.extra as BookingModel : null,
       ),
     ),
-    GoRoute(path: AppRoutes.partnerTripUpdates, builder: (context, state) => const PartnerTripUpdatesScreen()),
-    GoRoute(path: AppRoutes.verifyReturn1, builder: (context, state) => const VerifyReturn1Screen()),
     GoRoute(
-      path: AppRoutes.verifyReturn2,
-      builder: (context, state) => VerifyReturn2Screen(
+      path: '${AppRoutes.carReturn}/:id',
+      builder: (context, state) => PartnerPickupScreen(
+        bookingId: state.pathParameters['id']!,
         booking: state.extra is BookingModel ? state.extra as BookingModel : null,
+        isReturn: true,
       ),
     ),
+    GoRoute(path: AppRoutes.partnerTripUpdates, builder: (context, state) => const PartnerTripUpdatesScreen()),
     
     GoRoute(path: AppRoutes.supportDisputes, builder: (context, state) => const SupportDisputesScreen()),
     GoRoute(path: AppRoutes.partnerProfile, builder: (context, state) => const PartnerProfileScreen()),
