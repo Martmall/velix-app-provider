@@ -1082,7 +1082,7 @@ packages:
     description:
       path: "packages/velix_core"
       ref: develop
-      resolved-ref: "8904a38783bc53faeba832f842d74a9f7b8bb57b"
+      resolved-ref: b1d21f7f1bd34901869a391c1a18932738842112
       url: "https://github.com/Martmall/velix-app-user.git"
     source: git
     version: "1.0.0"
