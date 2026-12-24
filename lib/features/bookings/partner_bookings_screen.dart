@@ -8,6 +8,7 @@ import 'package:velix_core/velix_core.dart';
 
 import '../../core/routing/routes.dart';
 import '../../providers/partner_app_providers.dart';
+import 'booking_driver_strip.dart';
 
 /// The partner's bookings, by what needs doing (backend booking-states.ts):
 ///   - Requests: waiting for the partner's answer, with the time left; accept or decline.
@@ -439,6 +440,8 @@ class _Actions extends StatelessWidget {
             children: [
               note(Icons.check_circle_outline, 'Paid and confirmed. At pickup you photograph the car, the customer signs and shows you a code.'),
               const SizedBox(height: 12),
+              BookingDriverStrip(booking: b),
+              const SizedBox(height: 12),
               FilledButton(
                 // push, so Back returns to this list.
                 onPressed: () => context.push(AppRoutes.pickupFor(b.id), extra: b),
@@ -455,23 +458,30 @@ class _Actions extends StatelessWidget {
       case BookingStatus.active:
         return Padding(
           padding: pad,
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => context.push(AppRoutes.partnerTripUpdates),
-                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                  child: const Text('Trip updates'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton(
-                  // push, so Back returns to this list.
-                  onPressed: () => context.push(AppRoutes.returnFor(b.id), extra: b),
-                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                  child: const Text('Start return'),
-                ),
+              BookingDriverStrip(booking: b),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => context.push(AppRoutes.partnerTripUpdates),
+                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                      child: const Text('Trip updates'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton(
+                      // push, so Back returns to this list.
+                      onPressed: () => context.push(AppRoutes.returnFor(b.id), extra: b),
+                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                      child: const Text('Start return'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
