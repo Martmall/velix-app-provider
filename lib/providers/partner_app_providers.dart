@@ -8,8 +8,10 @@ final fleetRepoProvider = Provider<IFleetRepository>((ref) => RemoteFleetReposit
 final bookingRepoProvider = Provider<IBookingRepository>((ref) => RemoteBookingRepository());
 final paymentRepoProvider = Provider<IPaymentRepository>((ref) => RemotePaymentRepository());
 final supportRepoProvider = Provider<ISupportRepository>((ref) => RemoteSupportRepository());
-final pickupRepoProvider = Provider<IPickupRepository>((ref) => RemotePickupRepository());
-final returnRepoProvider = Provider<IReturnRepository>((ref) => RemoteReturnRepository());
+// The shared handover screen (velix_core) reads these same providers.
+final pickupRepoProvider = handoverPickupsProvider;
+final returnRepoProvider = handoverReturnsProvider;
+final driverRepoProvider = Provider<IDriverRepository>((ref) => RemoteDriverRepository());
 
 // Partner Auth State Notifier
 class PartnerAuthState {
