@@ -61,10 +61,20 @@ class PartnerAuthNotifier extends StateNotifier<PartnerAuthState> {
     super.dispose();
   }
 
+  /// Shown when a customer (or admin) account signs in here. The server refuses partner actions
+  /// to them ("This action is only available to providers"), so they're stopped at the door
+  /// with a message that says what to do instead.
+  static const notPartnerMessage =
+      'This isn\'t a partner account. Sign in with your partner account, or tap Create an account to register as a partner. '
+      'To rent a car, use the VELIX app.';
+
   Future<void> _init() async {
     try {
       final currentUser = await _repository.getCurrentUser();
-      if (currentUser != null) {
+      if (currentUser != null && currentUser.role != UserRole.partner) {
+        // A session saved before this check existed: sign it out quietly.
+        await _repository.signOut();
+      } else if (currentUser != null) {
         state = state.copyWith(user: currentUser, isAuthenticated: true);
       }
     } catch (_) {
@@ -89,6 +99,11 @@ class PartnerAuthNotifier extends StateNotifier<PartnerAuthState> {
     state = state.copyWith(isLoading: true, error: null);
     try {
       final user = await call();
+      if (user.role != UserRole.partner) {
+        await _repository.signOut();
+        state = state.copyWith(isLoading: false, error: notPartnerMessage);
+        return false;
+      }
       state = state.copyWith(user: user, isLoading: false, isAuthenticated: true);
       return true;
     } catch (e) {
